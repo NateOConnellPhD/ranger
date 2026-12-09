@@ -38,6 +38,7 @@ void TreeRegression::allocateMemory() {
 
     counter.resize(max_num_splits);
     sums.resize(max_num_splits);
+    allocateBins(0, true);
   }
 }
 
@@ -111,9 +112,10 @@ bool TreeRegression::splitNodeInternal(size_t nodeID, std::vector<size_t>& possi
   // Check if node is pure and set split_value to estimate and stop if pure
   bool pure = true;
   double pure_value = 0;
+  const double* y_column = data->getYColumn(0);
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
-    double value = data->get_y(sampleID, 0);
+    double value = y_column ? y_column[sampleID] : data->get_y(sampleID, 0);
     if (pos != start_pos[nodeID] && value != pure_value) {
       pure = false;
       break;
@@ -201,7 +203,8 @@ bool TreeRegression::findBestSplit(size_t nodeID, std::vector<size_t>& possible_
         } else {
           // Use faster method for both cases
           double q = (double) num_samples_node / (double) data->getNumUniqueDataValues(varID);
-          if (q < Q_THRESHOLD) {
+          if (q < Q_THRESHOLD && (data->hasNA()
+              || !smallNodeUsesBitmap(varID, data->getNumUniqueDataValues(varID), num_samples_node))) {
             if (data->hasNA()) {
               findBestSplitValueNanSmallQ(nodeID, varID, sum_node, num_samples_node, best_value, best_varID, best_decrease);
             } else {
@@ -334,32 +337,51 @@ void TreeRegression::findBestSplitValueSmallQ(size_t nodeID, size_t varID, doubl
 void TreeRegression::findBestSplitValueLargeQ(size_t nodeID, size_t varID, double sum_node, size_t num_samples_node,
     double& best_value, size_t& best_varID, double& best_decrease) {
 
-  // Set counters to 0
+  // Only the bins that hold samples of this node are touched (the original zeroed and scanned every bin of the
+  // variable). The bin counters and sums are 0 on entry: every search leaves them at 0.
   size_t num_unique = data->getNumUniqueDataValues(varID);
-  std::fill_n(counter.begin(), num_unique, 0);
-  std::fill_n(sums.begin(), num_unique, 0);
+  size_t nwords = clearTouched(num_unique);
 
-  for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
-    size_t sampleID = sampleIDs[pos];
-    size_t index = data->getIndex(sampleID, varID);
-
-    sums[index] += data->get_y(sampleID, 0);
-    ++counter[index];
+  // Count and sum: mark the sample's bin, add 1 and the response, reading the index and response columns directly when
+  // available
+  size_t* count = bin_count.data();
+  double* sum = bin_sum.data();
+  uint64_t* touched = touched_bins.data();
+  const size_t* index_column = data->getIndexColumn(varID);
+  const double* y_column = data->getYColumn(0);
+  if (index_column && y_column) {
+    for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
+      size_t sampleID = sampleIDs[pos];
+      size_t index = index_column[sampleID];
+      touched[index >> 6] |= 1ULL << (index & 63);
+      sum[index] += y_column[sampleID];
+      ++count[index];
+    }
+  } else {
+    for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
+      size_t sampleID = sampleIDs[pos];
+      size_t index = data->getIndex(sampleID, varID);
+      touched[index >> 6] |= 1ULL << (index & 63);
+      sum[index] += data->get_y(sampleID, 0);
+      ++count[index];
+    }
   }
 
+  // The marked bins in increasing order. A split is evaluated at each of them below the last unique value; its value
+  // is the midpoint to the next marked bin (the next value in this node).
+  size_t num_bins = listTouched(nwords, num_unique);
+  const size_t* bins = bin_list.data();
   size_t n_left = 0;
   double sum_left = 0;
 
-  // Compute decrease of impurity for each split
-  for (size_t i = 0; i < num_unique - 1; ++i) {
-
-    // Stop if nothing here
-    if (counter[i] == 0) {
-      continue;
+  for (size_t k = 0; k < num_bins; ++k) {
+    size_t i = bins[k];
+    if (i >= num_unique - 1) {
+      break;
     }
 
-    n_left += counter[i];
-    sum_left += sums[i];
+    n_left += count[i];
+    sum_left += sum[i];
 
     // Stop if right child empty
     size_t n_right = num_samples_node - n_left;
@@ -373,18 +395,15 @@ void TreeRegression::findBestSplitValueLargeQ(size_t nodeID, size_t varID, doubl
     }
 
     double sum_right = sum_node - sum_left;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right;
+    double decrease = sum_left * sum_left / asDouble(n_left) + sum_right * sum_right / asDouble(n_right);
 
     // Regularization
     regularize(decrease, varID);
 
     // If better than before, use this
     if (decrease > best_decrease) {
-      // Find next value in this node
-      size_t j = i + 1;
-      while (j < num_unique && counter[j] == 0) {
-        ++j;
-      }
+      // Next value in this node
+      size_t j = bins[k + 1];
 
       // Use mid-point split
       best_value = (data->getUniqueDataValue(varID, i) + data->getUniqueDataValue(varID, j)) / 2;
@@ -396,6 +415,13 @@ void TreeRegression::findBestSplitValueLargeQ(size_t nodeID, size_t varID, doubl
         best_value = data->getUniqueDataValue(varID, i);
       }
     }
+  }
+
+  // Set the marked bins back to 0
+  for (size_t k = 0; k < num_bins; ++k) {
+    size_t i = bins[k];
+    count[i] = 0;
+    sum[i] = 0;
   }
 }
 

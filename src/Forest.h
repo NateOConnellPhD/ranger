@@ -80,6 +80,9 @@ public:
   void saveToFile();
   virtual void saveToFileInternal(std::ofstream& outfile) = 0;
 
+  const std::vector<std::unique_ptr<Tree>>& getTrees() const {
+    return trees;
+  }
   std::vector<std::vector<std::vector<size_t>>> getChildNodeIDs() {
     std::vector<std::vector<std::vector<size_t>>> result;
     for (auto& tree : trees) {

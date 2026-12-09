@@ -94,3 +94,13 @@ convert.pre.xy <- function(forest, trees = 1:forest$num.trees) {
 }
 
 
+
+## Placeholder sparse matrix passed to the C++ code when the data are not sparse (it is not read then). Built once per
+## session: building it with Matrix() on every call cost about 0.3 ms.
+.ranger_cache <- new.env(parent = emptyenv())
+dummy_sparse_matrix <- function() {
+  if (is.null(.ranger_cache$sparse)) {
+    .ranger_cache$sparse <- Matrix(matrix(c(0, 0)))
+  }
+  .ranger_cache$sparse
+}

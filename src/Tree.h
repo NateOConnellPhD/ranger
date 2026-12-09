@@ -195,6 +195,83 @@ protected:
   // All sampleIDs in the tree, will be re-ordered while splitting
   std::vector<size_t> sampleIDs;
 
+  // ---- Bitmap split search (findBestSplitValueLargeQ) ----
+  // Bins of a variable's unique values that hold samples of the current node, one bit per bin
+  std::vector<uint64_t> touched_bins;
+  // Per-bin counters of the bitmap search. They are 0 between searches: each search sets the bins it used back to 0.
+  // (They are separate from the counters of the other split searches, which are zeroed before each use.)
+  std::vector<size_t> bin_count;
+  std::vector<size_t> bin_count_class;
+  std::vector<double> bin_sum;
+  // The marked bins in increasing order
+  std::vector<size_t> bin_list;
+  // Left-child class counts (more than two classes) and candidate split variables, reused across nodes (one tree grows
+  // on one thread)
+  std::vector<size_t> class_counts_left_buffer;
+  std::vector<size_t> possible_split_varIDs_buffer;
+
+  // Clear the bitmap for num_unique bins; returns the number of 64-bit words in use
+  size_t clearTouched(size_t num_unique) {
+    size_t nwords = (num_unique + 63) / 64;
+    if (touched_bins.size() < nwords) {
+      touched_bins.resize(nwords);
+    }
+    std::fill_n(touched_bins.begin(), nwords, 0);
+    return nwords;
+  }
+  // List the marked bins in increasing order (one pass over the bitmap words); returns the number of bins
+  size_t listTouched(size_t nwords, size_t num_unique) {
+    if (bin_list.size() < num_unique) {
+      bin_list.resize(num_unique);
+    }
+    size_t* bins = bin_list.data();
+    size_t m = 0;
+    for (size_t wi = 0; wi < nwords; ++wi) {
+      uint64_t w = touched_bins[wi];
+      while (w) {
+        bins[m++] = (wi << 6) + __builtin_ctzll(w);
+        w &= w - 1;
+      }
+    }
+    return m;
+  }
+  size_t* zeroedClassCounts(size_t num_classes) {
+    if (class_counts_left_buffer.size() < num_classes) {
+      class_counts_left_buffer.resize(num_classes);
+    }
+    std::fill_n(class_counts_left_buffer.begin(), num_classes, 0);
+    return class_counts_left_buffer.data();
+  }
+  // Whether a node too small for the dense split search (q < Q_THRESHOLD) is cheaper through the bitmap search than
+  // through sorting its values. Both give the same split (same candidates, same arithmetic, same order); the bitmap
+  // search costs one 64-bit word per 64 unique values on top of the node's samples. SNP variables keep the sorting
+  // search, whose candidate split values differ for them.
+  bool smallNodeUsesBitmap(size_t varID, size_t num_unique, size_t num_samples_node) const {
+    return data->isStoredColumn(data->getUnpermutedVarID(varID)) && (num_unique + 63) / 64 <= 8 * num_samples_node;
+  }
+  // The same double as (double) value for every count below 2^63; the signed conversion is one instruction on x86-64,
+  // the unsigned one is a branch and several instructions
+  static double asDouble(size_t value) {
+    return (double) (int64_t) value;
+  }
+  void allocateBins(size_t per_bin_classes, bool sums) {
+    size_t max_unique = data->getMaxNumUniqueValues();
+    bin_count.assign(max_unique, 0);
+    if (per_bin_classes > 0) {
+      bin_count_class.assign(max_unique * per_bin_classes, 0);
+    }
+    if (sums) {
+      bin_sum.assign(max_unique, 0);
+    }
+  }
+  void freeBins() {
+    std::vector<size_t>().swap(bin_count);
+    std::vector<size_t>().swap(bin_count_class);
+    std::vector<double>().swap(bin_sum);
+    std::vector<size_t>().swap(bin_list);
+    std::vector<uint64_t>().swap(touched_bins);
+  }
+
   // For each node a vector with start and end positions
   std::vector<size_t> start_pos;
   std::vector<size_t> end_pos;

@@ -93,6 +93,25 @@ public:
   }
   // #nocov end
 
+  // Direct column access for the tree-growing loops. A stored column is one that is neither a permuted copy (corrected
+  // impurity importance) nor SNP data. For such a column these return a pointer to its index, x or y values; otherwise
+  // nullptr, and callers fall back to getIndex, get_x or get_y. Storage types without a plain double column return nullptr.
+  bool isStoredColumn(size_t col) const {
+    return col < num_cols && col < num_cols_no_snp;
+  }
+  const size_t* getIndexColumn(size_t col) const {
+    if (isStoredColumn(col) && !index_data.empty()) {
+      return index_data.data() + col * num_rows;
+    }
+    return nullptr;
+  }
+  virtual const double* getXColumn(size_t col) const {
+    return nullptr;
+  }
+  virtual const double* getYColumn(size_t col) const {
+    return nullptr;
+  }
+
   double getUniqueDataValue(size_t varID, size_t index) const {
     // Use permuted data for corrected impurity importance
     if (varID >= num_cols) {

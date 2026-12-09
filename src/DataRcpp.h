@@ -72,6 +72,20 @@ public:
   double get_y(size_t row, size_t col) const override {
     return y(row, col);
   }
+
+  const double* getXColumn(size_t col) const override {
+    if (isStoredColumn(col)) {
+      return REAL(x) + col * num_rows;
+    }
+    return nullptr;
+  }
+
+  const double* getYColumn(size_t col) const override {
+    if (col < (size_t) y.ncol() && (size_t) y.nrow() == num_rows) {
+      return REAL(y) + col * num_rows;
+    }
+    return nullptr;
+  }
   
   // #nocov start 
   void reserveMemory(size_t y_cols) override {

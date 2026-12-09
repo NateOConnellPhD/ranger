@@ -98,6 +98,9 @@ const double DEFAULT_SAMPLE_FRACTION_NOREPLACE = 0.632;
 // Interval to print progress in seconds
 const double STATUS_INTERVAL = 30.0;
 
+// Interval at which the main thread checks for a user interrupt while trees are grown or predictions computed
+const int PROGRESS_POLL_MS = 100;
+
 // Threshold for q value split method switch
 const double Q_THRESHOLD = 0.02;
 

@@ -1,3 +1,10 @@
+# ranger 0.18.0.9001
+* Faster tree growing with identical results: the same forests, predictions and variable importance as ranger 0.18.0 from the same seed
+* Split search touches only the bins that hold the node's samples, and uses that search for small nodes too (except SNP data and very large data)
+* Hot loops read the data columns directly; no per-node allocations in the split search and candidate draw
+* The main thread is woken once per worker thread instead of once per tree (or per sample when aggregating predictions)
+* The forest is written to R straight from the trees; the placeholder sparse matrix is built once per session
+
 
 # ranger 0.18.0
 * New CRAN version

@@ -46,6 +46,40 @@
 
 using namespace ranger;
 
+// The forest's per-tree vectors written straight into R lists. These are the same R objects Rcpp::wrap makes from the
+// nested copies the Forest getters return (lists of numeric vectors, size_t values cast to double), without building
+// those copies first.
+template<typename T>
+static SEXP numericToR(const std::vector<T>& v) {
+  SEXP result = Rf_allocVector(REALSXP, v.size());
+  double* out = REAL(result);
+  for (size_t i = 0; i < v.size(); ++i) {
+    out[i] = static_cast<double>(v[i]);
+  }
+  return result;
+}
+
+template<typename Get>
+static SEXP perTreeToR(const Forest& forest, Get get) {
+  const auto& trees = forest.getTrees();
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, trees.size()));
+  for (size_t t = 0; t < trees.size(); ++t) {
+    SET_VECTOR_ELT(result, t, get(*trees[t]));
+  }
+  UNPROTECT(1);
+  return result;
+}
+
+template<typename T>
+static SEXP listOfNumericToR(const std::vector<std::vector<T>>& v) {
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, v.size()));
+  for (size_t i = 0; i < v.size(); ++i) {
+    SET_VECTOR_ELT(result, i, numericToR(v[i]));
+  }
+  UNPROTECT(1);
+  return result;
+}
+
 // [[Rcpp::depends(RcppEigen)]]
 // [[Rcpp::export]]
 Rcpp::List rangerCpp(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericMatrix& input_y,
@@ -253,9 +287,12 @@ Rcpp::List rangerCpp(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericM
     if (write_forest) {
       Rcpp::List forest_object;
       forest_object.push_back(forest->getNumTrees(), "num.trees");
-      forest_object.push_back(forest->getChildNodeIDs(), "child.nodeIDs");
-      forest_object.push_back(forest->getSplitVarIDs(), "split.varIDs");
-      forest_object.push_back(forest->getSplitValues(), "split.values");
+      Rcpp::RObject child_nodeIDs_r = perTreeToR(*forest, [](const Tree& tree) {return listOfNumericToR(tree.getChildNodeIDs());});
+      forest_object.push_back(child_nodeIDs_r, "child.nodeIDs");
+      Rcpp::RObject split_varIDs_r = perTreeToR(*forest, [](const Tree& tree) {return numericToR(tree.getSplitVarIDs());});
+      forest_object.push_back(split_varIDs_r, "split.varIDs");
+      Rcpp::RObject split_values_r = perTreeToR(*forest, [](const Tree& tree) {return numericToR(tree.getSplitValues());});
+      forest_object.push_back(split_values_r, "split.values");
       forest_object.push_back(forest->getIsOrderedVariable(), "is.ordered");
       
       if (node_stats) {
@@ -282,7 +319,9 @@ Rcpp::List rangerCpp(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericM
       } else if (treetype == TREE_PROBABILITY) {
         auto& temp = dynamic_cast<ForestProbability&>(*forest);
         forest_object.push_back(temp.getClassValues(), "class.values");
-        forest_object.push_back(temp.getTerminalClassCounts(), "terminal.class.counts");
+        Rcpp::RObject terminal_class_counts_r = perTreeToR(temp, [](const Tree& tree) {
+          return listOfNumericToR(static_cast<const TreeProbability&>(tree).getTerminalClassCounts());});
+        forest_object.push_back(terminal_class_counts_r, "terminal.class.counts");
       } else if (treetype == TREE_SURVIVAL) {
         auto& temp = dynamic_cast<ForestSurvival&>(*forest);
         forest_object.push_back(temp.getChf(), "chf");

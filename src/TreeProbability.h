@@ -109,6 +109,7 @@ private:
     counter.shrink_to_fit();
     counter_per_class.clear();
     counter_per_class.shrink_to_fit();
+    freeBins();
   }
 
   // Classes of the dependent variable and classIDs for responses

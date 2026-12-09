@@ -41,6 +41,7 @@ void TreeProbability::allocateMemory() {
 
     counter.resize(max_num_splits);
     counter_per_class.resize(num_classes * max_num_splits);
+    allocateBins(num_classes, false);
   }
 }
 
@@ -99,9 +100,10 @@ bool TreeProbability::splitNodeInternal(size_t nodeID, std::vector<size_t>& poss
   // Check if node is pure and set split_value to estimate and stop if pure
   bool pure = true;
   double pure_value = 0;
+  const double* y_column = data->getYColumn(0);
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
-    double value = data->get_y(sampleID, 0);
+    double value = y_column ? y_column[sampleID] : data->get_y(sampleID, 0);
     if (pos != start_pos[nodeID] && value != pure_value) {
       pure = false;
       break;
@@ -207,7 +209,8 @@ bool TreeProbability::findBestSplit(size_t nodeID, std::vector<size_t>& possible
       } else {
         // Use faster method for both cases
         double q = (double) num_samples_node / (double) data->getNumUniqueDataValues(varID);
-        if (q < Q_THRESHOLD) {
+        if (q < Q_THRESHOLD && (data->hasNA()
+            || !smallNodeUsesBitmap(varID, data->getNumUniqueDataValues(varID), num_samples_node))) {
           if (data->hasNA()) {
             findBestSplitValueNanSmallQ(nodeID, varID, num_classes, class_counts, num_samples_node, best_value, best_varID,
                                      best_decrease);
@@ -389,112 +392,204 @@ void TreeProbability::findBestSplitValueLargeQ(size_t nodeID, size_t varID, size
     const std::vector<size_t>& class_counts, size_t num_samples_node, double& best_value, size_t& best_varID,
     double& best_decrease) {
 
-  // Set counters to 0
+  // Only the bins that hold samples of this node are touched (the original zeroed and scanned every bin of the
+  // variable). The bin counters are 0 on entry: every search leaves them at 0.
   size_t num_unique = data->getNumUniqueDataValues(varID);
-  std::fill_n(counter_per_class.begin(), num_unique * num_classes, 0);
-  std::fill_n(counter.begin(), num_unique, 0);
+  size_t nwords = clearTouched(num_unique);
 
-  // Count values
-  for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
-    size_t sampleID = sampleIDs[pos];
-    size_t index = data->getIndex(sampleID, varID);
-    size_t classID = (*response_classIDs)[sampleID];
-
-    ++counter[index];
-    ++counter_per_class[index * num_classes + classID];
+  // Count values: mark the sample's bin and add 1, reading the index column directly when the variable is a stored column
+  const uint* classIDs = response_classIDs->data();
+  size_t* count = bin_count.data();
+  size_t* count_class = bin_count_class.data();
+  uint64_t* touched = touched_bins.data();
+  auto count_values = [&](auto index_of) {
+    for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
+      size_t sampleID = sampleIDs[pos];
+      size_t index = index_of(sampleID);
+      touched[index >> 6] |= 1ULL << (index & 63);
+      ++count[index];
+      ++count_class[index * num_classes + classIDs[sampleID]];
+    }
+  };
+  const size_t* index_column = data->getIndexColumn(varID);
+  if (index_column) {
+    count_values([index_column](size_t sampleID) {return index_column[sampleID];});
+  } else {
+    count_values([this, varID](size_t sampleID) {return data->getIndex(sampleID, varID);});
   }
 
+  // The marked bins in increasing order. A split is evaluated at each of them below the last unique value; its value
+  // is the midpoint to the next marked bin (the next value in this node).
+  size_t num_bins = listTouched(nwords, num_unique);
+  const size_t* bins = bin_list.data();
+  const double* weights = class_weights->data();
   size_t n_left = 0;
-  std::vector<size_t> class_counts_left(num_classes);
 
-  // Compute decrease of impurity for each split
-  for (size_t i = 0; i < num_unique - 1; ++i) {
+  if (num_classes == 2 && min_bucket->size() == 1) {
+    // Two classes: the general loop below with the left class counts held in locals and its inner loop written out
+    // (the same operations on the same values in the same order)
+    size_t left_count0 = 0;
+    size_t left_count1 = 0;
+    for (size_t k = 0; k < num_bins; ++k) {
+      size_t i = bins[k];
+      if (i >= num_unique - 1) {
+        break;
+      }
+      n_left += count[i];
 
-    // Stop if nothing here
-    if (counter[i] == 0) {
-      continue;
-    }
-
-    n_left += counter[i];
-
-    // Stop if right child empty
-    size_t n_right = num_samples_node - n_left;
-    if (n_right == 0) {
-      break;
-    }
-
-    // Stop if minimal bucket size reached
-    if (min_bucket->size() == 1 && (n_left < (*min_bucket)[0] || n_right < (*min_bucket)[0])) {
-      continue;
-    }
-
-    double decrease;
-    if (splitrule == HELLINGER) {
-      for (size_t j = 0; j < num_classes; ++j) {
-        class_counts_left[j] += counter_per_class[i * num_classes + j];
+      // Stop if right child empty
+      size_t n_right = num_samples_node - n_left;
+      if (n_right == 0) {
+        break;
       }
 
-      // TPR is number of outcome 1s in one node / total number of 1s
-      // FPR is number of outcome 0s in one node / total number of 0s
-      double tpr = (double) (class_counts[1] - class_counts_left[1]) / (double) class_counts[1];
-      double fpr = (double) (class_counts[0] - class_counts_left[0]) / (double) class_counts[0];
-
-      // Decrease of impurity
-      double a1 = sqrt(tpr) - sqrt(fpr);
-      double a2 = sqrt(1 - tpr) - sqrt(1 - fpr);
-      decrease = sqrt(a1 * a1 + a2 * a2);
-    } else {
-      // Sum of squares
-      double sum_left = 0;
-      double sum_right = 0;
-      for (size_t j = 0; j < num_classes; ++j) {
-        class_counts_left[j] += counter_per_class[i * num_classes + j];
-        size_t class_count_right = class_counts[j] - class_counts_left[j];
-
-        sum_left += (*class_weights)[j] * class_counts_left[j] * class_counts_left[j];
-        sum_right += (*class_weights)[j] * class_count_right * class_count_right;
-      }
-
-      // Decrease of impurity
-      decrease = sum_right / (double) n_right + sum_left / (double) n_left;
-    }
-    
-    // Stop if class-wise minimal bucket size reached
-    if (min_bucket->size() > 1) {
-      bool stop = false;
-      for (size_t j = 0; j < num_classes; ++j) {
-        size_t class_count_right = class_counts[j] - class_counts_left[j];
-        if (class_counts_left[j] < (*min_bucket)[j] || class_count_right < (*min_bucket)[j]) {
-          stop = true;
-          break;
-        }
-      }
-      if (stop) {
+      // Stop if minimal bucket size reached (as in the original, the left class counts are not updated for such a bin)
+      if (n_left < (*min_bucket)[0] || n_right < (*min_bucket)[0]) {
         continue;
       }
-    }
 
-    // Regularization
-    regularize(decrease, varID);
+      left_count0 += count_class[2 * i];
+      left_count1 += count_class[2 * i + 1];
+      double decrease;
+      if (splitrule == HELLINGER) {
+        // TPR is number of outcome 1s in one node / total number of 1s
+        // FPR is number of outcome 0s in one node / total number of 0s
+        double tpr = (double) (class_counts[1] - left_count1) / (double) class_counts[1];
+        double fpr = (double) (class_counts[0] - left_count0) / (double) class_counts[0];
 
-    // If better than before, use this
-    if (decrease > best_decrease) {
-      // Find next value in this node
-      size_t j = i + 1;
-      while (j < num_unique && counter[j] == 0) {
-        ++j;
+        // Decrease of impurity
+        double a1 = sqrt(tpr) - sqrt(fpr);
+        double a2 = sqrt(1 - tpr) - sqrt(1 - fpr);
+        decrease = sqrt(a1 * a1 + a2 * a2);
+      } else {
+        double left0 = asDouble(left_count0);
+        double right0 = asDouble(class_counts[0] - left_count0);
+        double left1 = asDouble(left_count1);
+        double right1 = asDouble(class_counts[1] - left_count1);
+
+        double sum_left = 0;
+        double sum_right = 0;
+        sum_left += weights[0] * left0 * left0;
+        sum_right += weights[0] * right0 * right0;
+        sum_left += weights[1] * left1 * left1;
+        sum_right += weights[1] * right1 * right1;
+
+        // Decrease of impurity
+        decrease = sum_right / asDouble(n_right) + sum_left / asDouble(n_left);
       }
 
-      // Use mid-point split
-      best_value = (data->getUniqueDataValue(varID, i) + data->getUniqueDataValue(varID, j)) / 2;
-      best_varID = varID;
-      best_decrease = decrease;
+      // Regularization
+      regularize(decrease, varID);
 
-      // Use smaller value if average is numerically the same as the larger value
-      if (best_value == data->getUniqueDataValue(varID, j)) {
-        best_value = data->getUniqueDataValue(varID, i);
+      // If better than before, use this
+      if (decrease > best_decrease) {
+        // Next value in this node
+        size_t j = bins[k + 1];
+
+        // Use mid-point split
+        best_value = (data->getUniqueDataValue(varID, i) + data->getUniqueDataValue(varID, j)) / 2;
+        best_varID = varID;
+        best_decrease = decrease;
+
+        // Use smaller value if average is numerically the same as the larger value
+        if (best_value == data->getUniqueDataValue(varID, j)) {
+          best_value = data->getUniqueDataValue(varID, i);
+        }
       }
     }
+  } else {
+    size_t* class_counts_left = zeroedClassCounts(num_classes);
+    for (size_t k = 0; k < num_bins; ++k) {
+      size_t i = bins[k];
+      if (i >= num_unique - 1) {
+        break;
+      }
+      n_left += count[i];
+
+      // Stop if right child empty
+      size_t n_right = num_samples_node - n_left;
+      if (n_right == 0) {
+        break;
+      }
+
+      // Stop if minimal bucket size reached
+      if (min_bucket->size() == 1 && (n_left < (*min_bucket)[0] || n_right < (*min_bucket)[0])) {
+        continue;
+      }
+
+      double decrease;
+      if (splitrule == HELLINGER) {
+        for (size_t j = 0; j < num_classes; ++j) {
+          class_counts_left[j] += count_class[i * num_classes + j];
+        }
+
+        // TPR is number of outcome 1s in one node / total number of 1s
+        // FPR is number of outcome 0s in one node / total number of 0s
+        double tpr = (double) (class_counts[1] - class_counts_left[1]) / (double) class_counts[1];
+        double fpr = (double) (class_counts[0] - class_counts_left[0]) / (double) class_counts[0];
+
+        // Decrease of impurity
+        double a1 = sqrt(tpr) - sqrt(fpr);
+        double a2 = sqrt(1 - tpr) - sqrt(1 - fpr);
+        decrease = sqrt(a1 * a1 + a2 * a2);
+      } else {
+        // Sum of squares
+        double sum_left = 0;
+        double sum_right = 0;
+        for (size_t j = 0; j < num_classes; ++j) {
+          class_counts_left[j] += count_class[i * num_classes + j];
+          double left = asDouble(class_counts_left[j]);
+          double right = asDouble(class_counts[j] - class_counts_left[j]);
+
+          sum_left += weights[j] * left * left;
+          sum_right += weights[j] * right * right;
+        }
+
+        // Decrease of impurity
+        decrease = sum_right / asDouble(n_right) + sum_left / asDouble(n_left);
+      }
+
+      // Stop if class-wise minimal bucket size reached
+      if (min_bucket->size() > 1) {
+        bool stop = false;
+        for (size_t j = 0; j < num_classes; ++j) {
+          size_t class_count_right = class_counts[j] - class_counts_left[j];
+          if (class_counts_left[j] < (*min_bucket)[j] || class_count_right < (*min_bucket)[j]) {
+            stop = true;
+            break;
+          }
+        }
+        if (stop) {
+          continue;
+        }
+      }
+
+      // Regularization
+      regularize(decrease, varID);
+
+      // If better than before, use this
+      if (decrease > best_decrease) {
+        // Next value in this node
+        size_t j = bins[k + 1];
+
+        // Use mid-point split
+        best_value = (data->getUniqueDataValue(varID, i) + data->getUniqueDataValue(varID, j)) / 2;
+        best_varID = varID;
+        best_decrease = decrease;
+
+        // Use smaller value if average is numerically the same as the larger value
+        if (best_value == data->getUniqueDataValue(varID, j)) {
+          best_value = data->getUniqueDataValue(varID, i);
+        }
+      }
+    }
+  }
+
+  // Set the marked bins back to 0
+  for (size_t k = 0; k < num_bins; ++k) {
+    size_t i = bins[k];
+    count[i] = 0;
+    std::fill_n(count_class + i * num_classes, num_classes, 0);
   }
 }
 

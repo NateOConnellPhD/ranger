@@ -365,7 +365,8 @@ ranger <- function(formula = NULL, data = NULL, num.trees = 500, mtry = NULL,
   
   ## Check response levels
   if (is.factor(y)) {
-    if (nlevels(y) != nlevels(droplevels(y))) {
+    ## (the number of levels in use, as nlevels(droplevels(y)) counts it, without building the factor)
+    if (nlevels(y) != sum(tabulate(as.integer(y), nlevels(y)) > 0)) {
       dropped_levels <- setdiff(levels(y), levels(droplevels(y)))
       warning("Dropped unused factor level(s) in dependent variable: ",
               paste0(dropped_levels, collapse = ", "), ".", call. = FALSE)
@@ -988,7 +989,7 @@ ranger <- function(formula = NULL, data = NULL, num.trees = 500, mtry = NULL,
     x <- matrix(c(0, 0))
     use.sparse.data <- TRUE
   } else {
-    sparse.x <- Matrix(matrix(c(0, 0)))
+    sparse.x <- dummy_sparse_matrix()
     use.sparse.data <- FALSE
     if (is.data.frame(x)) {
       x <- data.matrix(x)

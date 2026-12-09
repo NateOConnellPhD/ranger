@@ -51,6 +51,20 @@ public:
     return y[col * num_rows + row];
   }
 
+  const double* getXColumn(size_t col) const override {
+    if (isStoredColumn(col) && x.size() >= (col + 1) * num_rows) {
+      return x.data() + col * num_rows;
+    }
+    return nullptr;
+  }
+
+  const double* getYColumn(size_t col) const override {
+    if (y.size() >= (col + 1) * num_rows) {
+      return y.data() + col * num_rows;
+    }
+    return nullptr;
+  }
+
   void reserveMemory(size_t y_cols) override {
     x.resize(num_cols * num_rows);
     y.resize(y_cols * num_rows);

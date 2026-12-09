@@ -105,8 +105,15 @@ private:
   // Compute sum of responses in node. As in-class definition, this is inline by default.
   double sumNodeResponse(size_t nodeID) {
     double sum_node = 0;
-    for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
-      sum_node += data->get_y(sampleIDs[pos], 0);
+    const double* y_column = data->getYColumn(0);
+    if (y_column) {
+      for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
+        sum_node += y_column[sampleIDs[pos]];
+      }
+    } else {
+      for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
+        sum_node += data->get_y(sampleIDs[pos], 0);
+      }
     }
     return sum_node;
   }
@@ -116,6 +123,7 @@ private:
     counter.shrink_to_fit();
     sums.clear();
     sums.shrink_to_fit();
+    freeBins();
   }
 
   std::vector<size_t> counter;

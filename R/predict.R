@@ -264,7 +264,7 @@ predict.ranger.forest <- function(object, data, predict.all = FALSE,
     x <- matrix(c(0, 0))
     use.sparse.data <- TRUE
   } else {
-    sparse.x <- Matrix(matrix(c(0, 0)))
+    sparse.x <- dummy_sparse_matrix()
     use.sparse.data <- FALSE
     x <- data.matrix(x)
   }

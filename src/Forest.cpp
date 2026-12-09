@@ -704,12 +704,15 @@ void Forest::growTreesInThread(uint thread_idx, std::vector<double>* variable_im
       }
 #endif
 
-      // Increase progress by 1 tree
+      // Increase progress by 1 tree (the main thread reads it when it wakes; see showProgress)
       std::unique_lock<std::mutex> lock(mutex);
       ++progress;
-      condition_variable.notify_one();
     }
   }
+
+  // Wake the main thread once this thread's share is done
+  std::unique_lock<std::mutex> lock(mutex);
+  condition_variable.notify_one();
 }
 
 void Forest::predictTreesInThread(uint thread_idx, const Data* prediction_data, bool oob_prediction) {
@@ -727,12 +730,15 @@ void Forest::predictTreesInThread(uint thread_idx, const Data* prediction_data, 
       }
 #endif
 
-      // Increase progress by 1 tree
+      // Increase progress by 1 tree (the main thread reads it when it wakes; see showProgress)
       std::unique_lock<std::mutex> lock(mutex);
       ++progress;
-      condition_variable.notify_one();
     }
   }
+
+  // Wake the main thread once this thread's share is done
+  std::unique_lock<std::mutex> lock(mutex);
+  condition_variable.notify_one();
 }
 
 void Forest::predictInternalInThread(uint thread_idx) {
@@ -754,12 +760,15 @@ void Forest::predictInternalInThread(uint thread_idx) {
       }
 #endif
 
-      // Increase progress by 1 tree
+      // Increase progress by 1 tree (the main thread reads it when it wakes; see showProgress)
       std::unique_lock<std::mutex> lock(mutex);
       ++progress;
-      condition_variable.notify_one();
     }
   }
+
+  // Wake the main thread once this thread's share is done
+  std::unique_lock<std::mutex> lock(mutex);
+  condition_variable.notify_one();
 }
 
 void Forest::computeTreePermutationImportanceInThread(uint thread_idx, std::vector<double>& importance,
@@ -778,12 +787,15 @@ void Forest::computeTreePermutationImportanceInThread(uint thread_idx, std::vect
       }
 #endif
 
-      // Increase progress by 1 tree
+      // Increase progress by 1 tree (the main thread reads it when it wakes; see showProgress)
       std::unique_lock<std::mutex> lock(mutex);
       ++progress;
-      condition_variable.notify_one();
     }
   }
+
+  // Wake the main thread once this thread's share is done
+  std::unique_lock<std::mutex> lock(mutex);
+  condition_variable.notify_one();
 }
 
 // #nocov start
@@ -967,8 +979,11 @@ void Forest::showProgress(std::string operation, size_t max_progress) {
   std::unique_lock<std::mutex> lock(mutex);
 
   // Wait for message from threads and show output if enough time elapsed
+  // A thread notifies when its share is done (or it stops on an interrupt); in between, the main thread wakes every
+  // PROGRESS_POLL_MS to check for a user interrupt and to report progress. (Waking on every tree, as before, cost a
+  // context switch and an interrupt check per tree.)
   while (progress < max_progress) {
-    condition_variable.wait(lock);
+    condition_variable.wait_for(lock, std::chrono::milliseconds(PROGRESS_POLL_MS));
     seconds elapsed_time = duration_cast<seconds>(steady_clock::now() - last_time);
 
     // Check for user interrupt

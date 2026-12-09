@@ -325,8 +325,9 @@ void Tree::createPossibleSplitVarSubset(std::vector<size_t>& result) {
 
 bool Tree::splitNode(size_t nodeID) {
   
-  // Select random subset of variables to possibly split at
-  std::vector<size_t> possible_split_varIDs;
+  // Select random subset of variables to possibly split at (the buffer is reused across nodes; the draw starts empty)
+  std::vector<size_t>& possible_split_varIDs = possible_split_varIDs_buffer;
+  possible_split_varIDs.clear();
   createPossibleSplitVarSubset(possible_split_varIDs);
 
   bool any_na = data->hasNA();
@@ -360,6 +361,21 @@ bool Tree::splitNode(size_t nodeID) {
   if (data->isOrderedVariable(split_varID)) {
     // Ordered: left is <= splitval and right is > splitval
     size_t pos = start_pos[nodeID];
+    const double* x_column = any_na ? nullptr : data->getXColumn(split_varID);
+    if (x_column) {
+      // No missing values: the same moves as below, reading the stored column directly
+      size_t right_start = start_pos[right_child_nodeID];
+      while (pos < right_start) {
+        size_t sampleID = sampleIDs[pos];
+        if (x_column[sampleID] <= split_value) {
+          ++pos;
+        } else {
+          --right_start;
+          std::swap(sampleIDs[pos], sampleIDs[right_start]);
+        }
+      }
+      start_pos[right_child_nodeID] = right_start;
+    }
     while (pos < start_pos[right_child_nodeID]) {
       size_t sampleID = sampleIDs[pos];
       
