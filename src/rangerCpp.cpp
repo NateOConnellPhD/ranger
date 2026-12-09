@@ -30,6 +30,11 @@
 #include <sstream>
 #include <memory>
 #include <utility>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include <chrono>
 
 #include "globals.h"
 #include "Forest.h"
@@ -49,6 +54,223 @@ using namespace ranger;
 // The forest's per-tree vectors written straight into R lists. These are the same R objects Rcpp::wrap makes from the
 // nested copies the Forest getters return (lists of numeric vectors, size_t values cast to double), without building
 // those copies first.
+// Response predictions of a regression or probability forest computed straight from the R forest object: the same
+// traversal and the same sums in the same order as Forest::predict (each sample's tree values added in tree order, then
+// divided by the number of trees), without converting the forest into C++ trees first. Taken for dense data without
+// missing values when every variable is ordered and the forest object is well formed; otherwise this returns false and
+// the usual path runs. Fills result as the usual path does, except that probability predictions come back as a
+// samples x classes matrix rather than a list of rows (predict.ranger.forest turns the list into that same matrix).
+static bool predictDirect(uint treetype, Rcpp::NumericMatrix& input_x, const std::vector<std::string>& variable_names,
+    uint num_trees, uint num_threads, bool prediction_mode, Rcpp::List& loaded_forest, Rcpp::RawMatrix& snp_data,
+    bool predict_all, uint prediction_type_r, bool use_sparse_data, bool any_na, Rcpp::List& result) {
+
+  if (!prediction_mode || predict_all || prediction_type_r != RESPONSE || use_sparse_data || any_na
+      || (treetype != TREE_REGRESSION && treetype != TREE_PROBABILITY)) {
+    return false;
+  }
+  size_t num_samples = input_x.nrow();
+  size_t num_cols = input_x.ncol();
+  if (num_samples == 0 || num_trees == 0 || variable_names.size() != num_cols || snp_data.nrow() > 1
+      || snp_data.ncol() > 1) {
+    return false;
+  }
+  if (!loaded_forest.containsElementNamed("child.nodeIDs") || !loaded_forest.containsElementNamed("split.varIDs")
+      || !loaded_forest.containsElementNamed("split.values") || !loaded_forest.containsElementNamed("is.ordered")) {
+    return false;
+  }
+  SEXP is_ordered = loaded_forest["is.ordered"];
+  if (TYPEOF(is_ordered) != LGLSXP || (size_t) XLENGTH(is_ordered) != num_cols) {
+    return false;
+  }
+  for (size_t j = 0; j < num_cols; ++j) {
+    if (LOGICAL(is_ordered)[j] != TRUE) {
+      return false;
+    }
+  }
+  SEXP child_nodeIDs = loaded_forest["child.nodeIDs"];
+  SEXP split_varIDs = loaded_forest["split.varIDs"];
+  SEXP split_values = loaded_forest["split.values"];
+  if (TYPEOF(child_nodeIDs) != VECSXP || TYPEOF(split_varIDs) != VECSXP || TYPEOF(split_values) != VECSXP
+      || (size_t) XLENGTH(child_nodeIDs) < num_trees || (size_t) XLENGTH(split_varIDs) < num_trees
+      || (size_t) XLENGTH(split_values) < num_trees) {
+    return false;
+  }
+
+  size_t num_classes = 0;
+  SEXP terminal_class_counts = R_NilValue;
+  if (treetype == TREE_PROBABILITY) {
+    if (!loaded_forest.containsElementNamed("class.values")
+        || !loaded_forest.containsElementNamed("terminal.class.counts")) {
+      return false;
+    }
+    num_classes = XLENGTH((SEXP) loaded_forest["class.values"]);
+    terminal_class_counts = loaded_forest["terminal.class.counts"];
+    if (num_classes == 0 || TYPEOF(terminal_class_counts) != VECSXP
+        || (size_t) XLENGTH(terminal_class_counts) < num_trees) {
+      return false;
+    }
+  }
+
+  // Each tree as raw pointers (read without the R API, so worker threads may use them); every node must point inside
+  // the tree and split on a column of the data
+  struct TreeView {
+    const double* left;
+    const double* right;
+    const double* varID;
+    const double* value;
+    size_t counts_offset;
+  };
+  std::vector<TreeView> trees(num_trees);
+  std::vector<const double*> count_values;
+  std::vector<size_t> count_lengths;
+  for (size_t t = 0; t < num_trees; ++t) {
+    SEXP children = VECTOR_ELT(child_nodeIDs, t);
+    SEXP vars = VECTOR_ELT(split_varIDs, t);
+    SEXP values = VECTOR_ELT(split_values, t);
+    if (TYPEOF(children) != VECSXP || XLENGTH(children) < 2 || TYPEOF(vars) != REALSXP || TYPEOF(values) != REALSXP) {
+      return false;
+    }
+    SEXP left = VECTOR_ELT(children, 0);
+    SEXP right = VECTOR_ELT(children, 1);
+    size_t num_nodes = XLENGTH(values);
+    if (TYPEOF(left) != REALSXP || TYPEOF(right) != REALSXP || num_nodes == 0 || (size_t) XLENGTH(left) != num_nodes
+        || (size_t) XLENGTH(right) != num_nodes || (size_t) XLENGTH(vars) != num_nodes) {
+      return false;
+    }
+    const double* l = REAL(left);
+    const double* r = REAL(right);
+    const double* v = REAL(vars);
+    for (size_t node = 0; node < num_nodes; ++node) {
+      if (!(l[node] >= 0 && l[node] < num_nodes && r[node] >= 0 && r[node] < num_nodes)) {
+        return false;
+      }
+      if ((l[node] != 0 || r[node] != 0) && !(v[node] >= 0 && v[node] < num_cols)) {
+        return false;
+      }
+    }
+    size_t counts_offset = count_values.size();
+    if (treetype == TREE_PROBABILITY) {
+      SEXP counts = VECTOR_ELT(terminal_class_counts, t);
+      if (TYPEOF(counts) != VECSXP || (size_t) XLENGTH(counts) != num_nodes) {
+        return false;
+      }
+      for (size_t node = 0; node < num_nodes; ++node) {
+        const double* c_values = nullptr;
+        size_t c_length = 0;
+        if (l[node] == 0 && r[node] == 0) {
+          SEXP c = VECTOR_ELT(counts, node);
+          if (TYPEOF(c) != REALSXP || (size_t) XLENGTH(c) > num_classes) {
+            return false;
+          }
+          c_values = REAL(c);
+          c_length = XLENGTH(c);
+        }
+        count_values.push_back(c_values);
+        count_lengths.push_back(c_length);
+      }
+    }
+    trees[t] = {l, r, v, REAL(values), counts_offset};
+  }
+
+  // Predict, tree by tree over a range of samples. A sample's sum receives its trees' values in tree order whatever
+  // the range or thread. Probability sums are samples x classes, column-major.
+  const double* x = REAL(input_x);
+  std::vector<double> sums(treetype == TREE_PROBABILITY ? num_samples * num_classes : num_samples, 0);
+  std::atomic<bool> aborted(false);
+  auto predict_range = [&](size_t begin, size_t end, bool check_interrupts) {
+    auto last_check = std::chrono::steady_clock::now();
+    for (size_t t = 0; t < num_trees; ++t) {
+      if (aborted) {
+        return;
+      }
+      const TreeView& tree = trees[t];
+      for (size_t s = begin; s < end; ++s) {
+        size_t nodeID = 0;
+        while (tree.left[nodeID] != 0 || tree.right[nodeID] != 0) {
+          size_t varID = (size_t) tree.varID[nodeID];
+          if (x[varID * num_samples + s] <= tree.value[nodeID]) {
+            nodeID = (size_t) tree.left[nodeID];
+          } else {
+            nodeID = (size_t) tree.right[nodeID];
+          }
+        }
+        if (treetype == TREE_REGRESSION) {
+          sums[s] += tree.value[nodeID];
+        } else {
+          const double* counts = count_values[tree.counts_offset + nodeID];
+          size_t num_counts = count_lengths[tree.counts_offset + nodeID];
+          for (size_t k = 0; k < num_counts; ++k) {
+            sums[k * num_samples + s] += counts[k];
+          }
+        }
+      }
+      if (check_interrupts) {
+        auto now = std::chrono::steady_clock::now();
+        if (now - last_check >= std::chrono::milliseconds(PROGRESS_POLL_MS)) {
+          last_check = now;
+          if (checkInterrupt()) {
+            aborted = true;
+          }
+        }
+      }
+    }
+  };
+
+  size_t threads = (num_threads == DEFAULT_NUM_THREADS) ? std::thread::hardware_concurrency() : num_threads;
+  threads = std::max<size_t>(1, std::min<size_t>(threads, num_samples / 256));
+  if (threads == 1) {
+    predict_range(0, num_samples, true);
+  } else {
+    // Worker threads; this thread waits and checks for a user interrupt every PROGRESS_POLL_MS
+    std::mutex mutex;
+    std::condition_variable done_signal;
+    size_t done = 0;
+    std::vector<std::thread> workers;
+    workers.reserve(threads);
+    for (size_t i = 0; i < threads; ++i) {
+      size_t begin = num_samples * i / threads;
+      size_t end = num_samples * (i + 1) / threads;
+      workers.emplace_back([&, begin, end]() {
+        predict_range(begin, end, false);
+        std::unique_lock<std::mutex> lock(mutex);
+        ++done;
+        done_signal.notify_one();
+      });
+    }
+    {
+      std::unique_lock<std::mutex> lock(mutex);
+      while (done < threads) {
+        done_signal.wait_for(lock, std::chrono::milliseconds(PROGRESS_POLL_MS));
+        if (done < threads && !aborted && checkInterrupt()) {
+          aborted = true;
+        }
+      }
+    }
+    for (auto& worker : workers) {
+      worker.join();
+    }
+  }
+  if (aborted) {
+    throw std::runtime_error("User interrupt.");
+  }
+
+  // Divide by the number of trees, as Forest::predict does
+  size_t num_trees_used = num_trees;
+  for (auto& sum : sums) {
+    sum /= num_trees_used;
+  }
+  if (treetype == TREE_REGRESSION) {
+    result.push_back(sums, "predictions");
+  } else {
+    Rcpp::NumericMatrix predictions(num_samples, num_classes);
+    std::copy(sums.begin(), sums.end(), predictions.begin());
+    result.push_back(predictions, "predictions");
+  }
+  result.push_back(num_trees_used, "num.trees");
+  result.push_back(num_cols, "num.independent.variables");
+  return true;
+}
+
 template<typename T>
 static SEXP numericToR(const std::vector<T>& v) {
   SEXP result = Rf_allocVector(REALSXP, v.size());
@@ -101,6 +323,12 @@ Rcpp::List rangerCpp(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericM
   Rcpp::List result;
 
   try {
+    // Response predictions straight from the forest object when possible
+    if (predictDirect(treetype, input_x, variable_names, num_trees, num_threads, prediction_mode, loaded_forest,
+        snp_data, predict_all, prediction_type_r, use_sparse_data, any_na, result)) {
+      return result;
+    }
+
     std::unique_ptr<Forest> forest { };
     std::unique_ptr<Data> data { };
 

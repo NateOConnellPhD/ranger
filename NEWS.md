@@ -1,3 +1,6 @@
+# ranger 0.18.0.9002
+* Faster predict() with identical results: response predictions of regression and probability forests on dense data without missing values and with ordered splits are computed straight from the forest object, without converting it to C++ trees first
+
 # ranger 0.18.0.9001
 * Faster tree growing with identical results: the same forests, predictions and variable importance as ranger 0.18.0 from the same seed
 * Split search touches only the bins that hold the node's samples, and uses that search for small nodes too (except SNP data and very large data)
