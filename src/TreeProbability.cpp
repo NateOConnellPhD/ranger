@@ -47,14 +47,14 @@ void TreeProbability::allocateMemory() {
 
 void TreeProbability::addToTerminalNodes(size_t nodeID) {
 
-  size_t num_samples_in_node = end_pos[nodeID] - start_pos[nodeID];
+  size_t num_samples_in_node = nodeSize(nodeID);
   terminal_class_counts[nodeID].resize(class_values->size(), 0);
 
   // Compute counts
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
     size_t classID = (*response_classIDs)[sampleID];
-    ++terminal_class_counts[nodeID][classID];
+    terminal_class_counts[nodeID][classID] += multiplicity[sampleID];
   }
 
   // Compute fractions
@@ -81,7 +81,7 @@ void TreeProbability::appendToFileInternal(std::ofstream& file) { // #nocov star
 
 bool TreeProbability::splitNodeInternal(size_t nodeID, std::vector<size_t>& possible_split_varIDs) {
 
-  size_t num_samples_node = end_pos[nodeID] - start_pos[nodeID];
+  size_t num_samples_node = nodeSize(nodeID);
   
   // Save node statistics
   if (save_node_stats) {
@@ -159,7 +159,7 @@ double TreeProbability::computePredictionAccuracyInternal(std::vector<double>* p
 
 bool TreeProbability::findBestSplit(size_t nodeID, std::vector<size_t>& possible_split_varIDs) {
 
-  size_t num_samples_node = end_pos[nodeID] - start_pos[nodeID];
+  size_t num_samples_node = nodeSize(nodeID);
   size_t num_classes = class_values->size();
   double best_decrease = -1;
   size_t best_varID = 0;
@@ -170,7 +170,7 @@ bool TreeProbability::findBestSplit(size_t nodeID, std::vector<size_t>& possible
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
     uint sample_classID = (*response_classIDs)[sampleID];
-    ++class_counts[sample_classID];
+    class_counts[sample_classID] += multiplicity[sampleID];
   }
   
   // Stop if class-wise minimal node size reached
@@ -296,8 +296,8 @@ void TreeProbability::findBestSplitValueSmallQ(size_t nodeID, size_t varID, size
     size_t idx = std::lower_bound(possible_split_values.begin(), possible_split_values.end(),
         data->get_x(sampleID, varID)) - possible_split_values.begin();
 
-    ++counter_per_class[idx * num_classes + sample_classID];
-    ++counter[idx];
+    counter_per_class[idx * num_classes + sample_classID] += multiplicity[sampleID];
+    counter[idx] += multiplicity[sampleID];
   }
 
   size_t n_left = 0;
@@ -407,8 +407,8 @@ void TreeProbability::findBestSplitValueLargeQ(size_t nodeID, size_t varID, size
       size_t sampleID = sampleIDs[pos];
       size_t index = index_of(sampleID);
       touched[index >> 6] |= 1ULL << (index & 63);
-      ++count[index];
-      ++count_class[index * num_classes + classIDs[sampleID]];
+      count[index] += multiplicity[sampleID];
+      count_class[index * num_classes + classIDs[sampleID]] += multiplicity[sampleID];
     }
   };
   const size_t* index_column = data->getIndexColumn(varID);
@@ -638,8 +638,8 @@ void TreeProbability::findBestSplitValueUnordered(size_t nodeID, size_t varID, s
       // If in right child, count
       // In right child, if bitwise splitID at position factorID is 1
       if ((splitID & (1ULL << factorID))) {
-        ++n_right;
-        ++class_counts_right[sample_classID];
+        n_right += multiplicity[sampleID];
+        class_counts_right[sample_classID] += multiplicity[sampleID];
       }
     }
     size_t n_left = num_samples_node - n_right;
@@ -705,7 +705,7 @@ void TreeProbability::findBestSplitValueUnordered(size_t nodeID, size_t varID, s
 
 bool TreeProbability::findBestSplitExtraTrees(size_t nodeID, std::vector<size_t>& possible_split_varIDs) {
 
-  size_t num_samples_node = end_pos[nodeID] - start_pos[nodeID];
+  size_t num_samples_node = nodeSize(nodeID);
   size_t num_classes = class_values->size();
   double best_decrease = -1;
   size_t best_varID = 0;
@@ -716,7 +716,7 @@ bool TreeProbability::findBestSplitExtraTrees(size_t nodeID, std::vector<size_t>
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
     uint sample_classID = (*response_classIDs)[sampleID];
-    ++class_counts[sample_classID];
+    class_counts[sample_classID] += multiplicity[sampleID];
   }
   
   // Stop if class-wise minimal node size reached
@@ -833,8 +833,8 @@ void TreeProbability::findBestSplitValueExtraTrees(size_t nodeID, size_t varID, 
     // Count samples until split_value reached
     for (size_t i = 0; i < num_splits; ++i) {
       if (value > possible_split_values[i]) {
-        ++n_right[i];
-        ++class_counts_right[i * num_classes + sample_classID];
+        n_right[i] += multiplicity[sampleID];
+        class_counts_right[i * num_classes + sample_classID] += multiplicity[sampleID];
       } else {
         break;
       }
@@ -970,8 +970,8 @@ void TreeProbability::findBestSplitValueExtraTreesUnordered(size_t nodeID, size_
       // If in right child, count
       // In right child, if bitwise splitID at position factorID is 1
       if ((splitID & (1ULL << factorID))) {
-        ++n_right;
-        ++class_counts_right[sample_classID];
+        n_right += multiplicity[sampleID];
+        class_counts_right[sample_classID] += multiplicity[sampleID];
       }
     }
     size_t n_left = num_samples_node - n_right;
@@ -1064,13 +1064,13 @@ void TreeProbability::findBestSplitValueNanSmallQ(size_t nodeID, size_t varID, s
       uint sample_classID = (*response_classIDs)[sampleID];
       
       if (std::isnan(data->get_x(sampleID, varID))) {
-        ++num_samples_node_nan;
-        ++class_counts_nan[sample_classID];
+        num_samples_node_nan += multiplicity[sampleID];
+        class_counts_nan[sample_classID] += multiplicity[sampleID];
       } else {
         size_t idx = std::lower_bound(possible_split_values.begin(), possible_split_values.end(),
                                       data->get_x(sampleID, varID)) - possible_split_values.begin();
-        ++counter_per_class[idx * num_classes + sample_classID];
-        ++counter[idx];
+        counter_per_class[idx * num_classes + sample_classID] += multiplicity[sampleID];
+        counter[idx] += multiplicity[sampleID];
       }
     }
   } else {
@@ -1080,8 +1080,8 @@ void TreeProbability::findBestSplitValueNanSmallQ(size_t nodeID, size_t varID, s
       size_t idx = std::lower_bound(possible_split_values.begin(), possible_split_values.end(),
                                     data->get_x(sampleID, varID)) - possible_split_values.begin();
       
-      ++counter_per_class[idx * num_classes + sample_classID];
-      ++counter[idx];
+      counter_per_class[idx * num_classes + sample_classID] += multiplicity[sampleID];
+      counter[idx] += multiplicity[sampleID];
     }
   }
   
@@ -1200,11 +1200,11 @@ void TreeProbability::findBestSplitValueNanLargeQ(size_t nodeID, size_t varID, s
       size_t classID = (*response_classIDs)[sampleID];
       
       if (index < last_index) {
-        ++counter[index];
-        ++counter_per_class[index * num_classes + classID];
+        counter[index] += multiplicity[sampleID];
+        counter_per_class[index * num_classes + classID] += multiplicity[sampleID];
       } else {
-        ++num_samples_node_nan;
-        ++class_counts_nan[classID];
+        num_samples_node_nan += multiplicity[sampleID];
+        class_counts_nan[classID] += multiplicity[sampleID];
       }
     }
   } else {
@@ -1213,8 +1213,8 @@ void TreeProbability::findBestSplitValueNanLargeQ(size_t nodeID, size_t varID, s
       size_t index = data->getIndex(sampleID, varID);
       size_t classID = (*response_classIDs)[sampleID];
       
-      ++counter[index];
-      ++counter_per_class[index * num_classes + classID];
+      counter[index] += multiplicity[sampleID];
+      counter_per_class[index * num_classes + classID] += multiplicity[sampleID];
     }
   }
   
@@ -1322,14 +1322,14 @@ void TreeProbability::addImpurityImportance(size_t nodeID, size_t varID, double 
 
   double best_decrease = decrease;
   if (splitrule != HELLINGER) {
-    size_t num_samples_node = end_pos[nodeID] - start_pos[nodeID];
+    size_t num_samples_node = nodeSize(nodeID);
     std::vector<size_t> class_counts;
     class_counts.resize(class_values->size(), 0);
 
     for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
       size_t sampleID = sampleIDs[pos];
       uint sample_classID = (*response_classIDs)[sampleID];
-      class_counts[sample_classID]++;
+      class_counts[sample_classID] += multiplicity[sampleID];
     }
     double sum_node = 0;
     for (size_t i = 0; i < class_counts.size(); ++i) {

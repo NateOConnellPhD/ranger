@@ -1,3 +1,6 @@
+# ranger 0.18.0.9003
+* Faster growing, results unchanged: classification and probability trees hold bootstrap duplicates as counts; nodes that stop by size or depth skip their candidate draw (the random stream is advanced past it); one sort per column when the data are sorted
+
 # ranger 0.18.0.9002
 * Faster predict() with identical results: response predictions of regression and probability forests on dense data without missing values and with ordered splits are computed straight from the forest object, without converting it to C++ trees first
 

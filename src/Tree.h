@@ -195,6 +195,32 @@ protected:
   // All sampleIDs in the tree, will be re-ordered while splitting
   std::vector<size_t> sampleIDs;
 
+  // ---- Candidate draws at nodes that stop at once ----
+  // True if the node stops by size or depth before its candidate variables are looked at (the first stop rule of
+  // splitNodeInternal); trees without such a rule return false
+  virtual bool stopsBySizeOrDepth(size_t nodeID) const {
+    return false;
+  }
+  // Whether skipping the candidate draw by advancing the random stream past it leaves the stream exactly where the draw
+  // would: only on the Fisher-Yates path (no weights, no always-split variables, mtry at least a tenth of the
+  // variables), which makes exactly mtry uniform draws, and only when one uniform double uses one engine value
+  bool candidateDrawSkippable() const;
+
+  // ---- Bootstrap duplicates held as counts ----
+  // Classification and probability trees hold each in-bag sample once in sampleIDs, with its number of draws in
+  // multiplicity (indexed by sampleID). Every quantity those trees compute from a node's samples is a count, which
+  // does not depend on the order of the samples, so adding a sample's draws at once gives the same counts as visiting
+  // each draw. A node's size then counts draws and is kept in node_sizes. Other trees leave multiplicity empty.
+  virtual bool usesMultiplicity() const {
+    return false;
+  }
+  std::vector<uint32_t> multiplicity;
+  std::vector<size_t> node_sizes;
+  size_t nodeSize(size_t nodeID) const {
+    return multiplicity.empty() ? end_pos[nodeID] - start_pos[nodeID] : node_sizes[nodeID];
+  }
+  void collapseDuplicates();
+
   // ---- Bitmap split search (findBestSplitValueLargeQ) ----
   // Bins of a variable's unique values that hold samples of the current node, one bit per bin
   std::vector<uint64_t> touched_bins;

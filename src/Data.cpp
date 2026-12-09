@@ -13,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "Data.h"
@@ -267,6 +268,46 @@ void Data::sort() {
 
   // For all columns, get unique values and save index for each observation
   for (size_t col = 0; col < num_cols_no_snp; ++col) {
+
+    // Without missing values, and unless the column holds zeros of both signs (equal but not identical, so which one
+    // represents them would depend on the sort), one sort of (value, row) pairs gives the same unique values and the
+    // same index for every row as the sort plus a binary search per row below
+    if (!any_na) {
+      std::vector<std::pair<double, size_t>> values_rows(num_rows);
+      bool positive_zero = false;
+      bool negative_zero = false;
+      for (size_t row = 0; row < num_rows; ++row) {
+        double value = get_x(row, col);
+        values_rows[row] = std::make_pair(value, row);
+        if (value == 0) {
+          if (std::signbit(value)) {
+            negative_zero = true;
+          } else {
+            positive_zero = true;
+          }
+        }
+      }
+      if (!(positive_zero && negative_zero)) {
+        std::sort(values_rows.begin(), values_rows.end(),
+            [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {return a.first < b.first;});
+        std::vector<double> unique_values;
+        size_t idx = 0;
+        for (size_t k = 0; k < num_rows; ++k) {
+          if (k == 0 || values_rows[k].first != values_rows[k - 1].first) {
+            if (k > 0) {
+              ++idx;
+            }
+            unique_values.push_back(values_rows[k].first);
+          }
+          index_data[col * num_rows + values_rows[k].second] = idx;
+        }
+        unique_data_values.push_back(unique_values);
+        if (unique_values.size() > max_num_unique_values) {
+          max_num_unique_values = unique_values.size();
+        }
+        continue;
+      }
+    }
 
     // Get all unique values
     std::vector<double> unique_values(num_rows);

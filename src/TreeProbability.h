@@ -104,6 +104,15 @@ private:
   void bootstrapClassWise() override;
   void bootstrapWithoutReplacementClassWise() override;
 
+  bool usesMultiplicity() const override {
+    return true;
+  }
+
+  // The first stop rule of splitNodeInternal
+  bool stopsBySizeOrDepth(size_t nodeID) const override {
+    return (min_node_size->size() == 1 && nodeSize(nodeID) <= (*min_node_size)[0]) || (nodeID >= last_left_nodeID && max_depth > 0 && depth >= max_depth);
+  }
+
   void cleanUpInternal() override {
     counter.clear();
     counter.shrink_to_fit();

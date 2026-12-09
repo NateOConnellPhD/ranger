@@ -120,6 +120,11 @@ void Tree::grow(std::vector<double>* variable_importance) {
     }
   }
 
+  // Classification and probability trees: each in-bag sample once, with its number of draws
+  if (usesMultiplicity()) {
+    collapseDuplicates();
+  }
+
   // Init start and end positions
   start_pos[0] = 0;
   end_pos[0] = sampleIDs.size();
@@ -148,7 +153,50 @@ void Tree::grow(std::vector<double>* variable_importance) {
   // Delete sampleID vector to save memory
   sampleIDs.clear();
   sampleIDs.shrink_to_fit();
+  std::vector<uint32_t>().swap(multiplicity);
+  std::vector<size_t>().swap(node_sizes);
   cleanUpInternal();
+}
+
+// Whether one std::uniform_real_distribution<double> draw from std::mt19937_64 uses exactly one engine value (true
+// for libstdc++ and libc++); checked once by comparing engine states
+static bool uniformDrawUsesOneValue() {
+  static const bool one_value = [] {
+    std::mt19937_64 drawn(20261209);
+    std::mt19937_64 skipped(20261209);
+    std::uniform_real_distribution<double> distribution(0.0, 1.0);
+    for (size_t i = 0; i < 1000; ++i) {
+      distribution(drawn);
+    }
+    skipped.discard(1000);
+    return drawn == skipped;
+  }();
+  return one_value;
+}
+
+bool Tree::candidateDrawSkippable() const {
+  size_t num_vars = data->getNumCols();
+  if (importance_mode == IMP_GINI_CORRECTED) {
+    num_vars += data->getNumCols();
+  }
+  return split_select_weights->empty() && deterministic_varIDs->empty() && !(mtry < num_vars / 10)
+      && uniformDrawUsesOneValue();
+}
+
+void Tree::collapseDuplicates() {
+  multiplicity.assign(num_samples, 0);
+  for (size_t sampleID : sampleIDs) {
+    ++multiplicity[sampleID];
+  }
+  size_t num_draws = sampleIDs.size();
+  sampleIDs.clear();
+  for (size_t sampleID = 0; sampleID < num_samples; ++sampleID) {
+    if (multiplicity[sampleID] > 0) {
+      sampleIDs.push_back(sampleID);
+    }
+  }
+  node_sizes.assign(split_varIDs.size(), 0);
+  node_sizes[0] = num_draws;
 }
 
 void Tree::predict(const Data* prediction_data, bool oob_prediction) {
@@ -328,7 +376,12 @@ bool Tree::splitNode(size_t nodeID) {
   // Select random subset of variables to possibly split at (the buffer is reused across nodes; the draw starts empty)
   std::vector<size_t>& possible_split_varIDs = possible_split_varIDs_buffer;
   possible_split_varIDs.clear();
-  createPossibleSplitVarSubset(possible_split_varIDs);
+  if (stopsBySizeOrDepth(nodeID) && candidateDrawSkippable()) {
+    // The node stops at once and never uses its candidates: advance the random stream past the draws instead
+    random_number_generator.discard(mtry);
+  } else {
+    createPossibleSplitVarSubset(possible_split_varIDs);
+  }
 
   bool any_na = data->hasNA();
   nan_go_right = false;
@@ -426,6 +479,16 @@ bool Tree::splitNode(size_t nodeID) {
   end_pos[left_child_nodeID] = start_pos[right_child_nodeID];
   end_pos[right_child_nodeID] = end_pos[nodeID];
 
+  // Children's sizes in draws
+  if (!multiplicity.empty()) {
+    size_t left_size = 0;
+    for (size_t pos = start_pos[left_child_nodeID]; pos < end_pos[left_child_nodeID]; ++pos) {
+      left_size += multiplicity[sampleIDs[pos]];
+    }
+    node_sizes[left_child_nodeID] = left_size;
+    node_sizes[right_child_nodeID] = node_sizes[nodeID] - left_size;
+  }
+
   // No terminal node
   return false;
 }
@@ -440,6 +503,9 @@ void Tree::createEmptyNode() {
   }
   start_pos.push_back(0);
   end_pos.push_back(0);
+  if (!multiplicity.empty()) {
+    node_sizes.push_back(0);
+  }
   
   if (save_node_stats) {
     num_samples_nodes.push_back(0);
