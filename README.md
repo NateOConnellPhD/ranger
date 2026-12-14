@@ -1,6 +1,25 @@
-[![R-CMD-check](https://github.com/imbs-hl/ranger/workflows/R-CMD-check/badge.svg)](https://github.com/imbs-hl/ranger/actions)
-![CRAN Downloads month](https://cranlogs.r-pkg.org/badges/ranger?color=brightgreen)
-![CRAN Downloads overall](https://cranlogs.r-pkg.org/badges/grand-total/ranger?color=brightgreen)
+## rangerfast: the forests of ranger, grown faster
+
+rangerfast is a fork of [ranger](https://github.com/imbs-hl/ranger) by Marvin N. Wright. It grows the same forests as ranger 0.18.0, bit for bit from the same seed, about twice as fast, and predicts from them faster. It installs beside ranger, its forests are objects of class `ranger`, and everything else is ranger's.
+
+```R
+# install.packages("remotes")
+remotes::install_github("NateOConnellPhD/ranger@rangerfast")
+
+fit <- rangerfast::ranger(y ~ ., data = df, probability = TRUE)
+predict(fit, data = newdf)
+```
+
+The speedups are in growing the trees (a split search that visits only the values present in a node, bootstrap duplicates held as counts, no candidate draw at nodes that stop) and in `predict()`. `Config/rangerfast/reproduces` in DESCRIPTION gives the ranger version whose forests rangerfast grows. Loading rangerfast in a session where ranger is loaded registers its methods for class `ranger` in place of ranger's (R prints a note when it does); the two give the same results.
+
+When you use rangerfast, please cite ranger:
+
+Wright, M. N. & Ziegler, A. (2017). ranger: A fast implementation of random forests for high dimensional data in C++ and R. Journal of Statistical Software 77:1-17. https://doi.org/10.18637/jss.v077.i01
+
+---
+
+The README of ranger follows.
+
 ## ranger: A Fast Implementation of Random Forests
 Marvin N. Wright
 

@@ -1,4 +1,4 @@
-library(ranger)
+library(rangerfast)
 library(survival)
 
 test_that("LHS formula", {

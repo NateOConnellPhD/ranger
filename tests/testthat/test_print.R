@@ -1,6 +1,6 @@
 ## Tests for print function
 
-library(ranger)
+library(rangerfast)
 context("ranger_print")
 
 ## Initialize the random forest

@@ -18,5 +18,5 @@
     thread_string <- "2 threads (default). Change with num.threads in ranger() and predict(), options(Ncpus = N), options(ranger.num.threads = N) or environment variable R_RANGER_NUM_THREADS."
   }
   
-  packageStartupMessage(paste("ranger", packageVersion("ranger"), "using", thread_string))
+  packageStartupMessage(paste("rangerfast", packageVersion("rangerfast"), "using", thread_string))
 }

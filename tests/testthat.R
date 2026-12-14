@@ -1,4 +1,4 @@
 library(testthat)
-library(ranger)
+library(rangerfast)
 
-test_check("ranger")
+test_check("rangerfast")

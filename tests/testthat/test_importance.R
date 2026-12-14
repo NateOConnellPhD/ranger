@@ -1,6 +1,6 @@
 ## Tests for importance measures
 
-library(ranger)
+library(rangerfast)
 context("ranger_imp")
 set.seed(123)
 

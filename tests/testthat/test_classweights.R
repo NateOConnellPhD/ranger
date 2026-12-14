@@ -1,6 +1,6 @@
 ## Tests for class weights
 
-library(ranger)
+library(rangerfast)
 context("ranger_classweights")
 
 test_that("No error if class weights used", {

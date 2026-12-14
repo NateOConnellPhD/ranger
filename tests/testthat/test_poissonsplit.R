@@ -1,4 +1,4 @@
-library(ranger)
+library(rangerfast)
 context("ranger_poisson")
 
 # Generate poisson distributed outcome

@@ -1,6 +1,6 @@
 ## Tests for predictions
 
-library(ranger)
+library(rangerfast)
 library(survival)
 context("ranger_pred")
 

@@ -1,18 +1,20 @@
-Package: ranger
+Package: rangerfast
 Type: Package
-Title: A Fast Implementation of Random Forests
-Version: 0.18.0.9003
-Date: 2026-01-15
+Title: The Forests of 'ranger', Grown Faster
+Version: 0.18.0.9004
+Date: 2026-12-14
 Authors@R: c(
-    person("Marvin N.", "Wright", email = "cran@wrig.de", role = c("aut", "cre")),
+    person("Nathaniel", "O'Connell", email = "nathaniel.oconnell@wfusm.edu", role = c("aut", "cre")),
+    person("Marvin N.", "Wright", email = "cran@wrig.de", role = "aut", comment = "author of 'ranger'"),
     person("Stefan", "Wager", role = "ctb"),
     person("Philipp", "Probst", role = "ctb"))
-Description: A fast implementation of Random Forests, particularly suited for high
-          dimensional data. Ensembles of classification, regression, survival and
-          probability prediction trees are supported. Data from genome-wide association
-          studies can be analyzed efficiently. In addition to data frames, datasets of
-          class 'gwaa.data' (R package 'GenABEL') and 'dgCMatrix' (R package 'Matrix') 
-          can be directly analyzed.
+Description: A fork of 'ranger' (Wright and Ziegler 2017, <doi:10.18637/jss.v077.i01>) that grows
+          the same forests as 'ranger' 0.18.0, bit for bit from the same seed, about twice as
+          fast, and predicts from them faster. Everything else is 'ranger''s: a fast
+          implementation of Random Forests, particularly suited for high dimensional data,
+          with classification, regression, survival and probability prediction trees,
+          datasets of class 'gwaa.data' (R package 'GenABEL') and 'dgCMatrix' (R package
+          'Matrix'). The forests are objects of class 'ranger'.
 License: GPL-3
 Imports: Rcpp (>= 0.11.2), Matrix
 LinkingTo: Rcpp, RcppEigen
@@ -22,6 +24,6 @@ Suggests:
     testthat
 Encoding: UTF-8
 RoxygenNote: 7.3.3
-URL: https://imbs-hl.github.io/ranger/,
-    https://github.com/imbs-hl/ranger
-BugReports: https://github.com/imbs-hl/ranger/issues
+URL: https://github.com/NateOConnellPhD/ranger
+BugReports: https://github.com/NateOConnellPhD/ranger/issues
+Config/rangerfast/reproduces: 0.18.0

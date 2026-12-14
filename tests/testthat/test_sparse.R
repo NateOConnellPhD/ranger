@@ -1,4 +1,4 @@
-library(ranger)
+library(rangerfast)
 library(survival)
 library(Matrix)
 library(methods)

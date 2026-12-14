@@ -1,3 +1,6 @@
+# rangerfast 0.18.0.9004
+* The package is named rangerfast, so it installs beside ranger instead of over it. Its forests are still objects of class `ranger`. `Config/rangerfast/reproduces` in DESCRIPTION gives the ranger version whose forests it grows (0.18.0).
+
 # ranger 0.18.0.9003
 * Faster growing, results unchanged: classification and probability trees hold bootstrap duplicates as counts; nodes that stop by size or depth skip their candidate draw (the random stream is advanced past it); one sort per column when the data are sorted
 

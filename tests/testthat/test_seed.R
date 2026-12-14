@@ -1,6 +1,6 @@
 ## Tests for using seeds
 
-library(ranger)
+library(rangerfast)
 context("ranger_seed")
 
 ## Initialize the random forests

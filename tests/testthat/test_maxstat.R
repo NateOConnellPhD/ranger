@@ -1,4 +1,4 @@
-library(ranger)
+library(rangerfast)
 library(survival)
 context("ranger_maxstat")
 
