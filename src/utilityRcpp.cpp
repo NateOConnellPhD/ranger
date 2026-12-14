@@ -26,6 +26,7 @@ Germany
 http://www.imbs-luebeck.de
 #-------------------------------------------------------------------------------*/
 
+#include "no_fma.h"
 #include <Rcpp.h>
 
 // Count number of elements in reference smaller than values

@@ -1,3 +1,6 @@
+# rangerfast 0.18.0.9005
+* Forests are the same as ranger's on Apple Silicon too: the code rounds a*b + c in two steps there, as on x86, instead of the fused multiply-add clang uses by default (which changed some extratrees, hellinger, maxstat, poisson and class-weighted forests)
+
 # rangerfast 0.18.0.9004
 * The package is named rangerfast, so it installs beside ranger instead of over it. Its forests are still objects of class `ranger`. `Config/rangerfast/reproduces` in DESCRIPTION gives the ranger version whose forests it grows (0.18.0).
 

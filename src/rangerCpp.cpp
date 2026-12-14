@@ -25,6 +25,7 @@
  http://www.imbs-luebeck.de
  #-------------------------------------------------------------------------------*/
 
+#include "no_fma.h"
 #include <RcppEigen.h>
 #include <vector>
 #include <sstream>

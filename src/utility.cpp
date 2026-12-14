@@ -9,6 +9,7 @@
  R package "ranger" under GPL3 license.
  #-------------------------------------------------------------------------------*/
 
+#include "no_fma.h"
 #include <math.h>
 #include <iostream>
 #include <sstream>

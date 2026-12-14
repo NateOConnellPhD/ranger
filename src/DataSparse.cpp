@@ -26,6 +26,7 @@
  http://www.imbs-luebeck.de
  #-------------------------------------------------------------------------------*/
 
+#include "no_fma.h"
 #include "DataSparse.h"
 
 namespace ranger {

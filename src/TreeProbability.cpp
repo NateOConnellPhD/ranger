@@ -9,6 +9,7 @@
  R package "ranger" under GPL3 license.
  #-------------------------------------------------------------------------------*/
 
+#include "no_fma.h"
 #include "TreeProbability.h"
 #include "utility.h"
 #include "Data.h"
