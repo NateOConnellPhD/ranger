@@ -1,8 +1,8 @@
 Package: rangerfast
 Type: Package
 Title: The Forests of 'ranger', Grown Faster
-Version: 0.18.0.9005
-Date: 2026-12-14
+Version: 0.18.0.9006
+Date: 2026-12-18
 Authors@R: c(
     person("Nathaniel", "O'Connell", email = "nathaniel.oconnell@wfusm.edu", role = c("aut", "cre")),
     person("Marvin N.", "Wright", email = "cran@wrig.de", role = "aut", comment = "author of 'ranger'"),

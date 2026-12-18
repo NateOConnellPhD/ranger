@@ -1,3 +1,6 @@
+# rangerfast 0.18.0.9006
+* New `ranger_folds()`: the held-out predictions of the forests grown without each fold, in one call. The forests and predictions are those of `ranger()` and `predict()` called fold by fold, to the last bit; the arguments of the C++ call are worked out once, and the forests are grown and used in C++ without being written to R. It returns `NULL` where the separate calls have to be made
+
 # rangerfast 0.18.0.9005
 * Forests are the same as ranger's on Apple Silicon too: the code rounds a*b + c in two steps there, as on x86, instead of the fused multiply-add clang uses by default (which changed some extratrees, hellinger, maxstat, poisson and class-weighted forests)
 

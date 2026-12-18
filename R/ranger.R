@@ -1015,6 +1015,28 @@ ranger <- function(formula = NULL, data = NULL, num.trees = 500, mtry = NULL,
     }
   }
   
+  ## ranger_folds() takes the arguments of the C++ call from here, without growing a forest (R/ranger_folds.R)
+  if (isTRUE(folds_state$prepare)) {
+    return(structure(list(
+      args = list(treetype, x, y.mat, independent.variable.names, mtry,
+                  num.trees, verbose, seed, num.threads, write.forest, importance.mode,
+                  min.node.size, min.bucket, split.select.weights, use.split.select.weights,
+                  always.split.variables, use.always.split.variables,
+                  prediction.mode, loaded.forest, snp.data,
+                  replace, probability, unordered.factor.variables, use.unordered.factor.variables,
+                  save.memory, splitrule.num, case.weights, use.case.weights, class.weights,
+                  predict.all, keep.inbag, sample.fraction, alpha, minprop, poisson.tau,
+                  holdout, prediction.type, num.random.splits, sparse.x, use.sparse.data,
+                  order.snps, oob.error, max.depth, inbag, use.inbag,
+                  regularization.factor, use.regularization.factor, regularization.usedepth,
+                  node.stats, time.interest, use.time.interest, any.na),
+      treetype = treetype, levels = if (is.factor(y)) levels(y) else NULL, write.forest = write.forest,
+      plain = !use.case.weights && !use.inbag && !holdout && !keep.inbag && !use.sparse.data && !gwa.mode &&
+        !quantreg && !use.regularization.factor && length(sample.fraction) == 1 && importance.mode == 0 &&
+        !any.na && !use.unordered.factor.variables && !use.time.interest && !(splitrule %in% c("beta", "poisson"))),
+      class = "rangerfast_prepared"))
+  }
+
   ## Call Ranger
   result <- rangerCpp(treetype, x, y.mat, independent.variable.names, mtry,
                       num.trees, verbose, seed, num.threads, write.forest, importance.mode,

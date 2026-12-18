@@ -43,6 +43,7 @@
 #include "ForestRegression.h"
 #include "ForestSurvival.h"
 #include "ForestProbability.h"
+#include "TreeProbability.h"
 #include "Data.h"
 #include "DataChar.h"
 #include "DataRcpp.h"
@@ -572,3 +573,315 @@ Rcpp::List rangerCpp(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericM
   return result;
 }
 
+// Held-out predictions of the forests grown without each fold. For every fold k > 0 this grows the forest rangerCpp
+// grows from the rows of the other folds (the same data object, the same initR and run calls) and predicts the rows
+// of fold k from its trees as predictDirect does from the forest object written to R: the same traversal, each row's
+// tree values added in tree order, the sum then divided by the number of trees. The forest is not written to R and
+// not read back. Regression and probability forests on dense data without missing values in which every variable
+// is ordered; an empty list is returned for anything else and when a forest cannot be grown, and the caller then
+// makes the two calls per fold. Rows with fold 0 are in every training set and are not predicted (NA).
+// Probability predictions are returned with one column per level of the response, in the order of the levels
+// (num_levels columns): a forest's class values are the level codes present in its training rows.
+// [[Rcpp::depends(RcppEigen)]]
+// [[Rcpp::export]]
+Rcpp::List rangerCppFolds(uint treetype, Rcpp::NumericMatrix& input_x, Rcpp::NumericMatrix& input_y,
+    std::vector<std::string> variable_names, uint mtry, uint num_trees, bool verbose, uint seed, uint num_threads,
+    bool write_forest, uint importance_mode_r, std::vector<uint>& min_node_size, std::vector<uint>& min_bucket,
+    std::vector<std::vector<double>>& split_select_weights, bool use_split_select_weights,
+    std::vector<std::string>& always_split_variable_names, bool use_always_split_variable_names,
+    bool prediction_mode, Rcpp::List loaded_forest, Rcpp::RawMatrix snp_data,
+    bool sample_with_replacement, bool probability, std::vector<std::string>& unordered_variable_names,
+    bool use_unordered_variable_names, bool save_memory, uint splitrule_r, std::vector<double>& case_weights,
+    bool use_case_weights, std::vector<double>& class_weights, bool predict_all, bool keep_inbag,
+    std::vector<double>& sample_fraction, double alpha, double minprop, double poisson_tau,
+    bool holdout, uint prediction_type_r, uint num_random_splits, Eigen::SparseMatrix<double>& sparse_x,
+    bool use_sparse_data, bool order_snps, bool oob_error, uint max_depth,
+    std::vector<std::vector<size_t>>& inbag, bool use_inbag,
+    std::vector<double>& regularization_factor, bool use_regularization_factor, bool regularization_usedepth,
+    bool node_stats, std::vector<double>& time_interest, bool use_time_interest, bool any_na,
+    Rcpp::IntegerVector folds, uint num_levels) {
+
+  Rcpp::List result;
+  std::ostream* verbose_out = nullptr;
+  bool own_verbose_out = false;
+
+  try {
+    const bool prob = (treetype == TREE_PROBABILITY);
+    if (prediction_mode || use_sparse_data || any_na || snp_data.nrow() > 1 || snp_data.ncol() > 1
+        || (treetype != TREE_REGRESSION && !prob) || (prob && num_levels == 0)) {
+      return result;
+    }
+    const size_t n = input_x.nrow();
+    const size_t num_cols = input_x.ncol();
+    const size_t y_cols = input_y.ncol();
+    if (n == 0 || (size_t) folds.size() != n || (size_t) input_y.nrow() != n || variable_names.size() != num_cols) {
+      return result;
+    }
+
+    // Empty split select weights and always split variables if not used (as rangerCpp)
+    if (!use_split_select_weights) {
+      split_select_weights.clear();
+    }
+    if (!use_always_split_variable_names) {
+      always_split_variable_names.clear();
+    }
+    if (!use_unordered_variable_names) {
+      unordered_variable_names.clear();
+    }
+    if (!use_case_weights) {
+      case_weights.clear();
+    }
+    if (!use_inbag) {
+      inbag.clear();
+    }
+    if (!use_regularization_factor) {
+      regularization_factor.clear();
+    }
+    if (!use_time_interest) {
+      time_interest.clear();
+    }
+
+    if (verbose) {
+      verbose_out = &Rcpp::Rcout;
+    } else {
+      verbose_out = new std::stringstream;
+      own_verbose_out = true;
+    }
+
+    ImportanceMode importance_mode = (ImportanceMode) importance_mode_r;
+    SplitRule splitrule = (SplitRule) splitrule_r;
+    PredictionType prediction_type = (PredictionType) prediction_type_r;
+
+    // The folds held out, in increasing order
+    int max_fold = 0;
+    for (size_t i = 0; i < n; ++i) {
+      if (folds[i] == NA_INTEGER || folds[i] < 0) {
+        if (own_verbose_out) {
+          delete verbose_out;
+        }
+        return result;
+      }
+      max_fold = std::max(max_fold, folds[i]);
+    }
+    std::vector<char> fold_used(max_fold + 1, 0);
+    for (size_t i = 0; i < n; ++i) {
+      fold_used[folds[i]] = 1;
+    }
+
+    const double* x = REAL(input_x);
+    const double* y = REAL(input_y);
+
+    Rcpp::NumericVector predictions_regression;
+    Rcpp::NumericMatrix predictions_probability;
+    if (prob) {
+      predictions_probability = Rcpp::NumericMatrix(n, num_levels);
+      std::fill(predictions_probability.begin(), predictions_probability.end(), NA_REAL);
+    } else {
+      predictions_regression = Rcpp::NumericVector(n, NA_REAL);
+    }
+
+    bool failed = false;
+    std::vector<size_t> train_rows;
+    std::vector<size_t> test_rows;
+    for (int k = 1; k <= max_fold && !failed; ++k) {
+      if (!fold_used[k]) {
+        continue;
+      }
+      train_rows.clear();
+      test_rows.clear();
+      for (size_t i = 0; i < n; ++i) {
+        if (folds[i] == k) {
+          test_rows.push_back(i);
+        } else {
+          train_rows.push_back(i);
+        }
+      }
+      const size_t num_train = train_rows.size();
+      const size_t num_test = test_rows.size();
+      if (num_train == 0) {
+        failed = true;
+        break;
+      }
+
+      // The training rows, as x[-fold, ] and the response's rows
+      Rcpp::NumericMatrix x_train(num_train, num_cols);
+      double* xt = REAL(x_train);
+      for (size_t j = 0; j < num_cols; ++j) {
+        const double* col = x + j * n;
+        double* out = xt + j * num_train;
+        for (size_t i = 0; i < num_train; ++i) {
+          out[i] = col[train_rows[i]];
+        }
+      }
+      Rcpp::NumericMatrix y_train(num_train, y_cols);
+      double* yt = REAL(y_train);
+      for (size_t j = 0; j < y_cols; ++j) {
+        for (size_t i = 0; i < num_train; ++i) {
+          yt[j * num_train + i] = y[j * n + train_rows[i]];
+        }
+      }
+
+      // Grow the forest (as rangerCpp, not in prediction mode); initR gets its own copies of the vectors it takes
+      std::unique_ptr<Data> data = std::make_unique<DataRcpp>(x_train, y_train, variable_names, num_train, num_cols,
+          any_na);
+      std::unique_ptr<Forest> forest { };
+      if (prob) {
+        forest = std::make_unique<ForestProbability>();
+      } else {
+        forest = std::make_unique<ForestRegression>();
+      }
+      std::vector<uint> fold_min_node_size = min_node_size;
+      std::vector<uint> fold_min_bucket = min_bucket;
+      std::vector<std::vector<double>> fold_split_select_weights = split_select_weights;
+      std::vector<double> fold_case_weights = case_weights;
+      std::vector<std::vector<size_t>> fold_inbag = inbag;
+      std::vector<double> fold_sample_fraction = sample_fraction;
+      forest->initR(std::move(data), mtry, num_trees, verbose_out, seed, num_threads,
+          importance_mode, fold_min_node_size, fold_min_bucket, fold_split_select_weights,
+          always_split_variable_names, prediction_mode, sample_with_replacement, unordered_variable_names,
+          save_memory, splitrule, fold_case_weights, fold_inbag, predict_all, keep_inbag, fold_sample_fraction,
+          alpha, minprop, poisson_tau, holdout, prediction_type, num_random_splits, order_snps, max_depth,
+          regularization_factor, regularization_usedepth, node_stats);
+      if (prob && !class_weights.empty()) {
+        auto& temp = dynamic_cast<ForestProbability&>(*forest);
+        temp.setClassWeights(class_weights);
+      }
+      forest->run(false, oob_error);
+
+      // Every variable ordered, as predictDirect requires
+      const std::vector<bool>& is_ordered = forest->getIsOrderedVariable();
+      if (is_ordered.size() != num_cols) {
+        failed = true;
+        break;
+      }
+      for (size_t j = 0; j < num_cols; ++j) {
+        if (!is_ordered[j]) {
+          failed = true;
+        }
+      }
+      if (failed) {
+        break;
+      }
+
+      // Predict the fold's rows: tree by tree, each row's sum receiving its trees' values in tree order
+      const auto& trees = forest->getTrees();
+      const size_t num_trees_used = trees.size();
+      if (num_trees_used == 0) {
+        failed = true;
+        break;
+      }
+      if (prob) {
+        const std::vector<double>& class_values = dynamic_cast<ForestProbability&>(*forest).getClassValues();
+        const size_t num_classes = class_values.size();
+        if (num_classes == 0) {
+          failed = true;
+          break;
+        }
+        for (size_t c = 0; c < num_classes; ++c) {
+          if (!(class_values[c] >= 1 && class_values[c] <= num_levels) || class_values[c] != std::floor(class_values[c])) {
+            failed = true;
+          }
+        }
+        if (failed) {
+          break;
+        }
+        std::vector<double> sums(num_test * num_classes, 0);
+        for (size_t t = 0; t < num_trees_used && !failed; ++t) {
+          const Tree& tree = *trees[t];
+          const std::vector<size_t>& left = tree.getChildNodeIDs()[0];
+          const std::vector<size_t>& right = tree.getChildNodeIDs()[1];
+          const std::vector<size_t>& varIDs = tree.getSplitVarIDs();
+          const std::vector<double>& values = tree.getSplitValues();
+          const std::vector<std::vector<double>>& counts =
+              static_cast<const TreeProbability&>(tree).getTerminalClassCounts();
+          for (size_t s = 0; s < num_test; ++s) {
+            const size_t row = test_rows[s];
+            size_t nodeID = 0;
+            while (left[nodeID] != 0 || right[nodeID] != 0) {
+              const size_t varID = varIDs[nodeID];
+              if (x[varID * n + row] <= values[nodeID]) {
+                nodeID = left[nodeID];
+              } else {
+                nodeID = right[nodeID];
+              }
+            }
+            const std::vector<double>& node_counts = counts[nodeID];
+            const size_t num_counts = node_counts.size();
+            if (num_counts > num_classes) {
+              failed = true;
+              break;
+            }
+            for (size_t c = 0; c < num_counts; ++c) {
+              sums[c * num_test + s] += node_counts[c];
+            }
+          }
+        }
+        if (failed) {
+          break;
+        }
+        // Divide by the number of trees, as Forest::predict does
+        for (auto& sum : sums) {
+          sum /= num_trees_used;
+        }
+        double* out = REAL(predictions_probability);
+        for (size_t c = 0; c < num_classes; ++c) {
+          const size_t level = (size_t) class_values[c] - 1;
+          for (size_t s = 0; s < num_test; ++s) {
+            out[level * n + test_rows[s]] = sums[c * num_test + s];
+          }
+        }
+      } else {
+        std::vector<double> sums(num_test, 0);
+        for (size_t t = 0; t < num_trees_used; ++t) {
+          const Tree& tree = *trees[t];
+          const std::vector<size_t>& left = tree.getChildNodeIDs()[0];
+          const std::vector<size_t>& right = tree.getChildNodeIDs()[1];
+          const std::vector<size_t>& varIDs = tree.getSplitVarIDs();
+          const std::vector<double>& values = tree.getSplitValues();
+          for (size_t s = 0; s < num_test; ++s) {
+            const size_t row = test_rows[s];
+            size_t nodeID = 0;
+            while (left[nodeID] != 0 || right[nodeID] != 0) {
+              const size_t varID = varIDs[nodeID];
+              if (x[varID * n + row] <= values[nodeID]) {
+                nodeID = left[nodeID];
+              } else {
+                nodeID = right[nodeID];
+              }
+            }
+            sums[s] += values[nodeID];
+          }
+        }
+        for (auto& sum : sums) {
+          sum /= num_trees_used;
+        }
+        for (size_t s = 0; s < num_test; ++s) {
+          predictions_regression[test_rows[s]] = sums[s];
+        }
+      }
+    }
+
+    if (own_verbose_out) {
+      delete verbose_out;
+      own_verbose_out = false;
+    }
+    if (failed) {
+      return result;
+    }
+    if (prob) {
+      result.push_back(predictions_probability, "predictions");
+    } else {
+      result.push_back(predictions_regression, "predictions");
+    }
+  } catch (std::exception& e) {
+    if (own_verbose_out) {
+      delete verbose_out;
+    }
+    if (strcmp(e.what(), "User interrupt.") != 0) {
+      Rcpp::Rcerr << "Error: " << e.what() << " Ranger will EXIT now." << std::endl;
+    }
+    return Rcpp::List();
+  }
+
+  return result;
+}
