@@ -29,6 +29,13 @@ http://www.imbs-luebeck.de
 #include "no_fma.h"
 #include <Rcpp.h>
 
+#include <algorithm>
+#include <numeric>
+#include <random>
+#include <vector>
+
+#include "RandomEngine.h"
+
 // Count number of elements in reference smaller than values
 //[[Rcpp::export]]
 Rcpp::IntegerVector numSmaller(Rcpp::NumericVector values, Rcpp::NumericVector reference) {
@@ -153,3 +160,56 @@ void replace_class_counts(Rcpp::List& class_counts_old, Rcpp::NumericMatrix& cla
   }
 }
 
+// Whether RandomEngine, the engine of the trees, returns the values of std::mt19937_64 on this machine: raw values,
+// discarded values, copies, and the draws of the standard distributions the trees use, over num_seeds seeds.
+// The package's tests call it.
+//[[Rcpp::export]]
+bool randomEngineMatchesStd(int num_seeds) {
+  std::mt19937_64 chooser(20261218);
+  bool same = true;
+  for (int rep = 0; rep < num_seeds && same; ++rep) {
+    std::mt19937_64::result_type seed = rep < 64 ? (std::mt19937_64::result_type) rep : chooser();
+    std::mt19937_64 standard(seed);
+    ranger::RandomEngine engine(seed);
+    size_t num_operations = 1 + chooser() % 24;
+    for (size_t operation = 0; operation < num_operations && same; ++operation) {
+      size_t kind = chooser() % 8;
+      if (kind < 3) {
+        size_t num_values = chooser() % 700;
+        for (size_t i = 0; i < num_values; ++i) {
+          same = (standard() == engine()) && same;
+        }
+      } else if (kind == 3) {
+        unsigned long long num_values = chooser() % 1000;
+        standard.discard(num_values);
+        engine.discard(num_values);
+      } else if (kind == 4) {
+        std::mt19937_64 standard_copy(standard);
+        ranger::RandomEngine engine_copy(engine);
+        size_t num_values = chooser() % 400;
+        for (size_t i = 0; i < num_values; ++i) {
+          same = (standard_copy() == engine_copy()) && same;
+        }
+      } else if (kind == 5) {
+        std::uniform_int_distribution<size_t> distribution(0, chooser() % 5000);
+        for (size_t i = 0; i < 50; ++i) {
+          same = (distribution(standard) == distribution(engine)) && same;
+        }
+      } else if (kind == 6) {
+        std::uniform_real_distribution<double> distribution(0.0, 1.0);
+        for (size_t i = 0; i < 50; ++i) {
+          same = (distribution(standard) == distribution(engine)) && same;
+        }
+      } else {
+        std::vector<size_t> shuffled_standard(1 + chooser() % 300);
+        std::iota(shuffled_standard.begin(), shuffled_standard.end(), 0);
+        std::vector<size_t> shuffled_engine(shuffled_standard);
+        std::shuffle(shuffled_standard.begin(), shuffled_standard.end(), standard);
+        std::shuffle(shuffled_engine.begin(), shuffled_engine.end(), engine);
+        same = (shuffled_standard == shuffled_engine) && same;
+      }
+    }
+    same = (standard() == engine()) && same;
+  }
+  return same;
+}

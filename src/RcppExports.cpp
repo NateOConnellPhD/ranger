@@ -211,6 +211,17 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// randomEngineMatchesStd
+bool randomEngineMatchesStd(int num_seeds);
+RcppExport SEXP _rangerfast_randomEngineMatchesStd(SEXP num_seedsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type num_seeds(num_seedsSEXP);
+    rcpp_result_gen = Rcpp::wrap(randomEngineMatchesStd(num_seeds));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_rangerfast_rangerCpp", (DL_FUNC) &_rangerfast_rangerCpp, 52},
@@ -220,6 +231,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_rangerfast_hshrink_regr", (DL_FUNC) &_rangerfast_hshrink_regr, 10},
     {"_rangerfast_hshrink_prob", (DL_FUNC) &_rangerfast_hshrink_prob, 9},
     {"_rangerfast_replace_class_counts", (DL_FUNC) &_rangerfast_replace_class_counts, 2},
+    {"_rangerfast_randomEngineMatchesStd", (DL_FUNC) &_rangerfast_randomEngineMatchesStd, 1},
     {NULL, NULL, 0}
 };
 

@@ -101,6 +101,10 @@ const double STATUS_INTERVAL = 30.0;
 // Interval at which the main thread checks for a user interrupt while trees are grown or predictions computed
 const int PROGRESS_POLL_MS = 100;
 
+// Nodes a tree has room for before it grows any (or 2 * its number of samples, which no tree exceeds, if that is
+// fewer): the node vectors of a tree with up to this many nodes are allocated once instead of doubling as nodes are added
+const unsigned int NODES_RESERVED = 512;
+
 // Threshold for q value split method switch
 const double Q_THRESHOLD = 0.02;
 

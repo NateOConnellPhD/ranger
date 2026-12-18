@@ -82,7 +82,7 @@ void loadDoubleVectorFromFile(std::vector<double>& result, std::string filename)
   }
 } // #nocov end
 
-void drawWithoutReplacement(std::vector<size_t>& result, std::mt19937_64& random_number_generator, size_t max,
+void drawWithoutReplacement(std::vector<size_t>& result, RandomEngine& random_number_generator, size_t max,
     size_t num_samples) {
   if (num_samples < max / 10) {
     drawWithoutReplacementSimple(result, random_number_generator, max, num_samples);
@@ -92,7 +92,7 @@ void drawWithoutReplacement(std::vector<size_t>& result, std::mt19937_64& random
   }
 }
 
-void drawWithoutReplacementSkip(std::vector<size_t>& result, std::mt19937_64& random_number_generator, size_t max,
+void drawWithoutReplacementSkip(std::vector<size_t>& result, RandomEngine& random_number_generator, size_t max,
     const std::vector<size_t>& skip, size_t num_samples) {
   if (num_samples < max / 10) {
     drawWithoutReplacementSimple(result, random_number_generator, max, skip, num_samples);
@@ -102,7 +102,7 @@ void drawWithoutReplacementSkip(std::vector<size_t>& result, std::mt19937_64& ra
   }
 }
 
-void drawWithoutReplacementSimple(std::vector<size_t>& result, std::mt19937_64& random_number_generator, size_t max,
+void drawWithoutReplacementSimple(std::vector<size_t>& result, RandomEngine& random_number_generator, size_t max,
     size_t num_samples) {
 
   result.reserve(num_samples);
@@ -122,7 +122,7 @@ void drawWithoutReplacementSimple(std::vector<size_t>& result, std::mt19937_64& 
   }
 }
 
-void drawWithoutReplacementSimple(std::vector<size_t>& result, std::mt19937_64& random_number_generator, size_t max,
+void drawWithoutReplacementSimple(std::vector<size_t>& result, RandomEngine& random_number_generator, size_t max,
     const std::vector<size_t>& skip, size_t num_samples) {
 
   result.reserve(num_samples);
@@ -147,7 +147,7 @@ void drawWithoutReplacementSimple(std::vector<size_t>& result, std::mt19937_64& 
   }
 }
 
-void drawWithoutReplacementFisherYates(std::vector<size_t>& result, std::mt19937_64& random_number_generator,
+void drawWithoutReplacementFisherYates(std::vector<size_t>& result, RandomEngine& random_number_generator,
     size_t max, size_t num_samples) {
 
   // Create indices
@@ -164,7 +164,7 @@ void drawWithoutReplacementFisherYates(std::vector<size_t>& result, std::mt19937
   result.resize(num_samples);
 }
 
-void drawWithoutReplacementFisherYates(std::vector<size_t>& result, std::mt19937_64& random_number_generator,
+void drawWithoutReplacementFisherYates(std::vector<size_t>& result, RandomEngine& random_number_generator,
     size_t max, const std::vector<size_t>& skip, size_t num_samples) {
 
   // Create indices
@@ -186,7 +186,7 @@ void drawWithoutReplacementFisherYates(std::vector<size_t>& result, std::mt19937
   result.resize(num_samples);
 }
 
-void drawWithoutReplacementWeighted(std::vector<size_t>& result, std::mt19937_64& random_number_generator,
+void drawWithoutReplacementWeighted(std::vector<size_t>& result, RandomEngine& random_number_generator,
     size_t max_index, size_t num_samples, const std::vector<double>& weights) {
 
   result.reserve(num_samples);
@@ -207,7 +207,7 @@ void drawWithoutReplacementWeighted(std::vector<size_t>& result, std::mt19937_64
 }
 
 double mostFrequentValue(const std::unordered_map<double, size_t>& class_count,
-    std::mt19937_64 random_number_generator) {
+    RandomEngine random_number_generator) {
   std::vector<double> major_classes;
 
   // Find maximum count
@@ -397,7 +397,7 @@ void splitString(std::vector<double>& result, const std::string& input, char spl
 } // #nocov end
 
 void shuffleAndSplit(std::vector<size_t>& first_part, std::vector<size_t>& second_part, size_t n_all, size_t n_first,
-    std::mt19937_64 random_number_generator) {
+    RandomEngine random_number_generator) {
 
   // Reserve space
   first_part.resize(n_all);
@@ -415,7 +415,7 @@ void shuffleAndSplit(std::vector<size_t>& first_part, std::vector<size_t>& secon
 }
 
 void shuffleAndSplitAppend(std::vector<size_t>& first_part, std::vector<size_t>& second_part, size_t n_all,
-    size_t n_first, const std::vector<size_t>& mapping, std::mt19937_64 random_number_generator) {
+    size_t n_first, const std::vector<size_t>& mapping, RandomEngine random_number_generator) {
   // Old end is start position for new data
   size_t first_old_size = first_part.size();
   size_t second_old_size = second_part.size();

@@ -53,11 +53,13 @@ void Tree::init(const Data* data, uint mtry, size_t num_samples, uint seed, std:
   this->save_node_stats = save_node_stats;
 
   // Create root node, assign bootstrap sample and oob samples
+  child_nodeIDs.reserve(3);
   child_nodeIDs.push_back(std::vector<size_t>());
   child_nodeIDs.push_back(std::vector<size_t>());
   if (data->hasNA()) {
     child_nodeIDs.push_back(std::vector<size_t>());
   }
+  reserveNodes(std::min<size_t>(2 * num_samples, NODES_RESERVED));
   createEmptyNode();
 
   // Initialize random number generator and set seed
@@ -159,18 +161,23 @@ void Tree::grow(std::vector<double>* variable_importance) {
   cleanUpInternal();
 }
 
-// Whether one std::uniform_real_distribution<double> draw from std::mt19937_64 uses exactly one engine value (true
-// for libstdc++ and libc++); checked once by comparing engine states
+// Whether one std::uniform_real_distribution<double> draw uses exactly one engine value (true for libstdc++ and
+// libc++); checked once by drawing 1000 values from one engine, discarding 1000 from another with the same seed,
+// and comparing what the two return next
 static bool uniformDrawUsesOneValue() {
   static const bool one_value = [] {
-    std::mt19937_64 drawn(20261209);
-    std::mt19937_64 skipped(20261209);
+    RandomEngine drawn(20261209);
+    RandomEngine skipped(20261209);
     std::uniform_real_distribution<double> distribution(0.0, 1.0);
     for (size_t i = 0; i < 1000; ++i) {
       distribution(drawn);
     }
     skipped.discard(1000);
-    return drawn == skipped;
+    bool same = true;
+    for (size_t i = 0; i < 4; ++i) {
+      same = (drawn() == skipped()) && same;
+    }
+    return same;
   }();
   return one_value;
 }
@@ -196,6 +203,7 @@ void Tree::collapseDuplicates() {
       sampleIDs.push_back(sampleID);
     }
   }
+  node_sizes.reserve(split_varIDs.capacity());
   node_sizes.assign(split_varIDs.size(), 0);
   node_sizes[0] = num_draws;
 }
@@ -492,6 +500,23 @@ bool Tree::splitNode(size_t nodeID) {
 
   // No terminal node
   return false;
+}
+
+// Room for num_nodes nodes in every vector createEmptyNode() extends
+void Tree::reserveNodes(size_t num_nodes) {
+  split_varIDs.reserve(num_nodes);
+  split_values.reserve(num_nodes);
+  for (auto& child_nodeIDs_side : child_nodeIDs) {
+    child_nodeIDs_side.reserve(num_nodes);
+  }
+  start_pos.reserve(num_nodes);
+  end_pos.reserve(num_nodes);
+  if (save_node_stats) {
+    num_samples_nodes.reserve(num_nodes);
+    split_stats.reserve(num_nodes);
+    node_predictions.reserve(num_nodes);
+  }
+  reserveNodesInternal(num_nodes);
 }
 
 void Tree::createEmptyNode() {

@@ -23,6 +23,7 @@
 #include <condition_variable>
 
 #include "globals.h"
+#include "RandomEngine.h"
 #include "Tree.h"
 #include "Data.h"
 
@@ -189,6 +190,7 @@ protected:
 
   // Multithreading methods for growing/prediction/importance, called by each thread
   void growTreesInThread(uint thread_idx, std::vector<double>* variable_importance);
+  void growTreesInCallingThread(std::vector<double>* variable_importance);
   void predictTreesInThread(uint thread_idx, const Data* prediction_data, bool oob_prediction);
   void predictInternalInThread(uint thread_idx);
   void computeTreePermutationImportanceInThread(uint thread_idx, std::vector<double>& importance,
@@ -265,7 +267,7 @@ protected:
   std::vector<std::vector<size_t>> manual_inbag;
 
   // Random number generator
-  std::mt19937_64 random_number_generator;
+  RandomEngine random_number_generator;
 
   std::string output_prefix;
   ImportanceMode importance_mode;

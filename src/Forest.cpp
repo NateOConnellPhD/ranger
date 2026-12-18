@@ -493,21 +493,30 @@ void Forest::grow() {
   aborted_threads = 0;
 #endif
 
-  std::vector<std::thread> threads;
-  threads.reserve(num_threads);
-
   // Initialize importance per thread
   std::vector<std::vector<double>> variable_importance_threads(num_threads);
 
-  for (uint i = 0; i < num_threads; ++i) {
+  if (num_threads == 1) {
+    // One thread: grow in the calling thread. The trees are the same, and starting a thread and waking the caller
+    // when it is done costs as much as several trees on a small sample.
     if (importance_mode == IMP_GINI || importance_mode == IMP_GINI_CORRECTED) {
-      variable_importance_threads[i].resize(num_independent_variables, 0);
+      variable_importance_threads[0].resize(num_independent_variables, 0);
     }
-    threads.emplace_back(&Forest::growTreesInThread, this, i, &(variable_importance_threads[i]));
-  }
-  showProgress("Growing trees..", num_trees);
-  for (auto &thread : threads) {
-    thread.join();
+    growTreesInCallingThread(&(variable_importance_threads[0]));
+  } else {
+    std::vector<std::thread> threads;
+    threads.reserve(num_threads);
+
+    for (uint i = 0; i < num_threads; ++i) {
+      if (importance_mode == IMP_GINI || importance_mode == IMP_GINI_CORRECTED) {
+        variable_importance_threads[i].resize(num_independent_variables, 0);
+      }
+      threads.emplace_back(&Forest::growTreesInThread, this, i, &(variable_importance_threads[i]));
+    }
+    showProgress("Growing trees..", num_trees);
+    for (auto &thread : threads) {
+      thread.join();
+    }
   }
 
 #ifdef R_BUILD
@@ -714,6 +723,54 @@ void Forest::growTreesInThread(uint thread_idx, std::vector<double>* variable_im
   // Wake the main thread once this thread's share is done
   std::unique_lock<std::mutex> lock(mutex);
   condition_variable.notify_one();
+}
+
+// The trees of the one thread, grown in the calling thread, with what growTreesInThread() and showProgress() do
+// between them: the same trees in the same order, a check for a user interrupt every PROGRESS_POLL_MS, and the
+// progress message
+void Forest::growTreesInCallingThread(std::vector<double>* variable_importance) {
+  using std::chrono::steady_clock;
+  using std::chrono::duration_cast;
+  using std::chrono::seconds;
+
+  if (thread_ranges.size() < 2) {
+    return;
+  }
+  steady_clock::time_point start_time = steady_clock::now();
+  steady_clock::time_point last_time = start_time;
+  steady_clock::time_point last_poll = start_time;
+
+  for (size_t i = thread_ranges[0]; i < thread_ranges[1]; ++i) {
+    trees[i]->grow(variable_importance);
+    ++progress;
+
+    steady_clock::time_point now = steady_clock::now();
+    if (now - last_poll < std::chrono::milliseconds(PROGRESS_POLL_MS)) {
+      continue;
+    }
+    last_poll = now;
+
+    // Check for user interrupt
+#ifdef R_BUILD
+    if (checkInterrupt()) {
+      aborted = true;
+      aborted_threads = num_threads;
+      return;
+    }
+#endif
+
+    seconds elapsed_time = duration_cast<seconds>(now - last_time);
+    if (progress < num_trees && elapsed_time.count() > STATUS_INTERVAL) {
+      double relative_progress = (double) progress / (double) num_trees;
+      seconds time_from_start = duration_cast<seconds>(now - start_time);
+      uint remaining_time = (1 / relative_progress - 1) * time_from_start.count();
+      if (verbose_out) {
+        *verbose_out << "Growing trees.. Progress: " << round(100 * relative_progress) << "%. Estimated remaining time: "
+            << beautifyTime(remaining_time) << "." << std::endl;
+      }
+      last_time = now;
+    }
+  }
 }
 
 void Forest::predictTreesInThread(uint thread_idx, const Data* prediction_data, bool oob_prediction) {

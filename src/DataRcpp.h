@@ -47,6 +47,11 @@ public:
       this->num_cols = num_cols;
       this->num_cols_no_snp = num_cols;
       this->any_na = any_na;
+      // The columns are read on every split: look the matrices up once, not on every call
+      x_values = REAL(this->x);
+      y_values = REAL(this->y);
+      y_cols = (size_t) this->y.ncol();
+      y_whole = (size_t) this->y.nrow() == num_rows;
     }
   
   DataRcpp(const DataRcpp&) = delete;
@@ -75,14 +80,14 @@ public:
 
   const double* getXColumn(size_t col) const override {
     if (isStoredColumn(col)) {
-      return REAL(x) + col * num_rows;
+      return x_values + col * num_rows;
     }
     return nullptr;
   }
 
   const double* getYColumn(size_t col) const override {
-    if (col < (size_t) y.ncol() && (size_t) y.nrow() == num_rows) {
-      return REAL(y) + col * num_rows;
+    if (y_whole && col < y_cols) {
+      return y_values + col * num_rows;
     }
     return nullptr;
   }
@@ -104,6 +109,10 @@ public:
 private:
   Rcpp::NumericMatrix x;
   Rcpp::NumericMatrix y;
+  const double* x_values = nullptr;
+  const double* y_values = nullptr;
+  size_t y_cols = 0;
+  bool y_whole = false;
 };
 
 } // namespace ranger

@@ -54,6 +54,9 @@ public:
 private:
 
   void createEmptyNodeInternal() override;
+  void reserveNodesInternal(size_t num_nodes) override {
+    chf.reserve(num_nodes);
+  }
   void computeSurvival(size_t nodeID);
   double computePredictionAccuracyInternal(std::vector<double>* prediction_error_casewise) override;
   

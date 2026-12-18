@@ -29,3 +29,6 @@ replace_class_counts <- function(class_counts_old, class_counts_new) {
     invisible(.Call(`_rangerfast_replace_class_counts`, class_counts_old, class_counts_new))
 }
 
+randomEngineMatchesStd <- function(num_seeds) {
+    .Call(`_rangerfast_randomEngineMatchesStd`, num_seeds)
+}

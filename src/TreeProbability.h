@@ -57,6 +57,9 @@ public:
 private:
   bool splitNodeInternal(size_t nodeID, std::vector<size_t>& possible_split_varIDs) override;
   void createEmptyNodeInternal() override;
+  void reserveNodesInternal(size_t num_nodes) override {
+    terminal_class_counts.reserve(num_nodes);
+  }
 
   double computePredictionAccuracyInternal(std::vector<double>* prediction_error_casewise) override;
   

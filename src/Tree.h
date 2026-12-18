@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "globals.h"
+#include "RandomEngine.h"
 #include "Data.h"
 
 namespace ranger {
@@ -94,6 +95,9 @@ protected:
 
   void createEmptyNode();
   virtual void createEmptyNodeInternal() = 0;
+  void reserveNodes(size_t num_nodes);
+  virtual void reserveNodesInternal(size_t num_nodes) {
+  }
 
   size_t dropDownSamplePermuted(size_t permuted_varID, size_t sampleID, size_t permuted_sampleID);
   void permuteAndPredictOobSamples(size_t permuted_varID, std::vector<size_t>& permutations);
@@ -234,6 +238,8 @@ protected:
   // Left-child class counts (more than two classes) and candidate split variables, reused across nodes (one tree grows
   // on one thread)
   std::vector<size_t> class_counts_left_buffer;
+  // The class counts of the node being split, reused across nodes
+  std::vector<size_t> class_counts_node_buffer;
   std::vector<size_t> possible_split_varIDs_buffer;
 
   // Clear the bitmap for num_unique bins; returns the number of 64-bit words in use
@@ -319,7 +325,7 @@ protected:
   std::vector<size_t> inbag_counts;
 
   // Random number generator
-  std::mt19937_64 random_number_generator;
+  RandomEngine random_number_generator;
 
   // Pointer to original data
   const Data* data;

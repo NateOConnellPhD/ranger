@@ -166,7 +166,8 @@ bool TreeProbability::findBestSplit(size_t nodeID, std::vector<size_t>& possible
   size_t best_varID = 0;
   double best_value = 0;
 
-  std::vector<size_t> class_counts(num_classes);
+  std::vector<size_t>& class_counts = class_counts_node_buffer;
+  class_counts.assign(num_classes, 0);
   // Compute overall class counts
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
@@ -712,7 +713,8 @@ bool TreeProbability::findBestSplitExtraTrees(size_t nodeID, std::vector<size_t>
   size_t best_varID = 0;
   double best_value = 0;
 
-  std::vector<size_t> class_counts(num_classes);
+  std::vector<size_t>& class_counts = class_counts_node_buffer;
+  class_counts.assign(num_classes, 0);
   // Compute overall class counts
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
